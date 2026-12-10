@@ -20,6 +20,7 @@ import pytest
 from qiskit.circuit import ControlledGate
 
 from qiskit_qudits import gates
+from qiskit_qudits.circuit.exceptions import QuditCircuitError
 from qiskit_qudits.gates import (
     QuditPGate,
     QuditSUMPGate,
@@ -352,7 +353,10 @@ class TestValidation:
         dim: int,
     ) -> None:
         """The target dimension must lie in ``[2, 16]``."""
-        with pytest.raises(ValueError, match=r"dim must be in \[2, 16\]"):
+        with pytest.raises(
+            QuditCircuitError,
+            match=r"dim must be in \[2, 16\]",
+        ):
             make_gate(gate_cls, dim, (2,))
 
     @pytest.mark.parametrize("dim", [1, 17])
@@ -363,7 +367,10 @@ class TestValidation:
         dim: int,
     ) -> None:
         """Control dimensions are validated one by one."""
-        with pytest.raises(ValueError, match=r"dim must be in \[2, 16\]"):
+        with pytest.raises(
+            QuditCircuitError,
+            match=r"dim must be in \[2, 16\]",
+        ):
             make_gate(gate_cls, 2, (dim,))
 
     @parametrize_gate_classes
@@ -372,7 +379,7 @@ class TestValidation:
         gate_cls: type[QuditControlledGate],
     ) -> None:
         """A float target dimension is a ``TypeError``."""
-        with pytest.raises(TypeError, match="dim must be an integer"):
+        with pytest.raises(QuditCircuitError, match="dim must be an integer"):
             make_gate(gate_cls, 3.0, (2,))
 
     @parametrize_gate_classes
@@ -381,7 +388,7 @@ class TestValidation:
         gate_cls: type[QuditControlledGate],
     ) -> None:
         """A float control dimension is a ``TypeError``."""
-        with pytest.raises(TypeError, match="dim must be an integer"):
+        with pytest.raises(QuditCircuitError, match="dim must be an integer"):
             make_gate(gate_cls, 3, (2.5,))
 
     @parametrize_gate_classes
@@ -390,7 +397,7 @@ class TestValidation:
         gate_cls: type[QuditControlledGate],
     ) -> None:
         """A ``ControlledGate`` needs at least one control qudit."""
-        with pytest.raises(ValueError, match="at least one control"):
+        with pytest.raises(QuditCircuitError, match="at least one control"):
             make_gate(gate_cls, 3, ())
 
     @parametrize_gate_classes
@@ -399,7 +406,7 @@ class TestValidation:
         gate_cls: type[QuditControlledGate],
     ) -> None:
         """Controls plus target may not exceed ``MAX_QUDITS``."""
-        with pytest.raises(ValueError, match="at most 8"):
+        with pytest.raises(QuditCircuitError, match="at most 8"):
             make_gate(gate_cls, 2, (2,) * 8)
 
 
@@ -565,7 +572,7 @@ class TestSumpAngle:
     )
     def test_non_real_angles_are_rejected(self, theta: Any) -> None:
         """Validation happens at construction, not at first use."""
-        with pytest.raises(TypeError, match="theta must be a float"):
+        with pytest.raises(QuditCircuitError, match="theta must be a float"):
             QuditSUMPGate(3, (2,), theta)
 
     @pytest.mark.parametrize(
@@ -575,7 +582,7 @@ class TestSumpAngle:
     )
     def test_non_finite_angles_are_rejected(self, theta: float) -> None:
         """A non-finite phase would produce a non-unitary matrix."""
-        with pytest.raises(ValueError, match="theta must be finite"):
+        with pytest.raises(QuditCircuitError, match="theta must be finite"):
             QuditSUMPGate(3, (2,), theta)
 
     def test_the_angle_is_required(self) -> None:

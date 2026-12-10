@@ -22,6 +22,7 @@ import numpy as np
 import pytest
 from qiskit.circuit import ControlledGate, Gate, QuantumCircuit
 
+from qiskit_qudits.circuit.exceptions import QuditCircuitError
 from qiskit_qudits.gates.base.controlledgate import QuditControlledGate
 from qiskit_qudits.gates.base.gate import QuditGate
 
@@ -144,25 +145,31 @@ class TestControlledValidation:
 
     def test_at_least_one_control_is_required(self) -> None:
         """Empty ``control_dims`` is rejected explicitly."""
-        with pytest.raises(ValueError, match="at least one control"):
+        with pytest.raises(QuditCircuitError, match="at least one control"):
             _DummyControlledGate(3, [])
 
     @pytest.mark.parametrize("dim", [1, 17])
     def test_out_of_range_dims_are_rejected(self, dim: int) -> None:
         """Both operand kinds share the ``[2, 16]`` bound."""
-        with pytest.raises(ValueError, match=r"dim must be in \[2, 16\]"):
+        with pytest.raises(
+            QuditCircuitError,
+            match=r"dim must be in \[2, 16\]",
+        ):
             _DummyControlledGate(dim, [2])
-        with pytest.raises(ValueError, match=r"dim must be in \[2, 16\]"):
+        with pytest.raises(
+            QuditCircuitError,
+            match=r"dim must be in \[2, 16\]",
+        ):
             _DummyControlledGate(2, [dim])
 
     def test_non_integer_dims_are_rejected(self) -> None:
         """Non-integer dimensions raise ``TypeError``."""
-        with pytest.raises(TypeError, match="dim must be an integer"):
+        with pytest.raises(QuditCircuitError, match="dim must be an integer"):
             _DummyControlledGate(3.0, [2])
 
     def test_too_many_qudits_are_rejected(self) -> None:
         """Controls plus target may not exceed ``MAX_QUDITS``."""
-        with pytest.raises(ValueError, match="at most 8"):
+        with pytest.raises(QuditCircuitError, match="at most 8"):
             _DummyControlledGate(2, [2] * 8)
 
     def test_num_qubits_is_not_a_constructor_parameter(self) -> None:

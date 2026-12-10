@@ -17,7 +17,13 @@ import pytest
 from qiskit.circuit import Gate
 
 from qiskit_qudits import gates
-from qiskit_qudits.gates import QuditQFTGate, QuditSWAPGate, multi
+from qiskit_qudits.circuit.exceptions import QuditCircuitError
+from qiskit_qudits.gates import (
+    QuditQFTdgGate,
+    QuditQFTGate,
+    QuditSWAPGate,
+    multi,
+)
 from qiskit_qudits.gates.base.multigate import QuditMultiGate
 
 #: ``(class, expected name)`` for every multi-qudit gate exported by
@@ -25,6 +31,7 @@ from qiskit_qudits.gates.base.multigate import QuditMultiGate
 GATES: list[tuple[type[QuditMultiGate], str]] = [
     (QuditSWAPGate, "SWAP"),
     (QuditQFTGate, "QFT"),
+    (QuditQFTdgGate, "QFTdg"),
 ]
 
 #: Readable ids for the table above.
@@ -50,6 +57,7 @@ QFT_QUBIT_TABLE = [
 BRANCH_CONFIGS: dict[type[QuditMultiGate], list[tuple[int, ...]]] = {
     QuditSWAPGate: [(3,), (4,)],
     QuditQFTGate: [(2, 3), (2, 2)],
+    QuditQFTdgGate: [(2, 3), (2, 2)],
 }
 
 #: ``BRANCH_CONFIGS`` flattened for parametrisation.
@@ -77,8 +85,8 @@ def make_gate(
     Returns:
         A freshly built gate.
     """
-    if gate_cls is QuditQFTGate:
-        return QuditQFTGate(2, 3, label=label)
+    if gate_cls in (QuditQFTGate, QuditQFTdgGate):
+        return gate_cls(2, 3, label=label)
     return QuditSWAPGate(3, label=label)
 
 
@@ -163,12 +171,15 @@ class TestSwapConstruction:
     @pytest.mark.parametrize("dim", [1, 17])
     def test_out_of_range_dimensions_are_rejected(self, dim: int) -> None:
         """The dimension must lie in ``[2, 16]``."""
-        with pytest.raises(ValueError, match=r"dim must be in \[2, 16\]"):
+        with pytest.raises(
+            QuditCircuitError,
+            match=r"dim must be in \[2, 16\]",
+        ):
             QuditSWAPGate(dim)
 
     def test_non_integer_dimensions_are_rejected(self) -> None:
-        """A float dimension is a ``TypeError``."""
-        with pytest.raises(TypeError, match="dim must be an integer"):
+        """A float dimension is rejected."""
+        with pytest.raises(QuditCircuitError, match="dim must be an integer"):
             QuditSWAPGate(3.0)
 
 
@@ -210,34 +221,40 @@ class TestQftConstruction:
         num_qudits: Any,
     ) -> None:
         """The qudit count must be integer-like."""
-        with pytest.raises(TypeError, match="num_qudits must be an integer"):
+        with pytest.raises(
+            QuditCircuitError,
+            match="num_qudits must be an integer",
+        ):
             QuditQFTGate(num_qudits, 3)
 
     def test_a_single_qudit_is_rejected(self) -> None:
         """The multi-qudit base class needs at least two qudits."""
-        with pytest.raises(ValueError, match="at least 2 qudits"):
+        with pytest.raises(QuditCircuitError, match="at least 2 qudits"):
             QuditQFTGate(1, 3)
 
     @pytest.mark.parametrize("num_qudits", [0, -1])
     def test_an_empty_register_is_rejected(self, num_qudits: int) -> None:
         """Zero or negative qudit counts produce empty ``dims``."""
-        with pytest.raises(ValueError, match="dims must not be empty"):
+        with pytest.raises(QuditCircuitError, match="dims must not be empty"):
             QuditQFTGate(num_qudits, 3)
 
     def test_too_many_qudits_are_rejected(self) -> None:
         """The register may hold at most ``MAX_QUDITS`` qudits."""
-        with pytest.raises(ValueError, match="at most 8"):
+        with pytest.raises(QuditCircuitError, match="at most 8"):
             QuditQFTGate(9, 2)
 
     @pytest.mark.parametrize("dim", [1, 17])
     def test_out_of_range_dimensions_are_rejected(self, dim: int) -> None:
         """The dimension must lie in ``[2, 16]``."""
-        with pytest.raises(ValueError, match=r"dim must be in \[2, 16\]"):
+        with pytest.raises(
+            QuditCircuitError,
+            match=r"dim must be in \[2, 16\]",
+        ):
             QuditQFTGate(2, dim)
 
     def test_non_integer_dimensions_are_rejected(self) -> None:
-        """A float dimension is a ``TypeError``."""
-        with pytest.raises(TypeError, match="dim must be an integer"):
+        """A float dimension is rejected."""
+        with pytest.raises(QuditCircuitError, match="dim must be an integer"):
             QuditQFTGate(2, 3.0)
 
 
@@ -318,11 +335,28 @@ class TestInverse:
         assert inverse.dims == gate.dims
         assert inverse.num_qubits == gate.num_qubits
 
-    def test_qft_inverse_is_a_plain_qiskit_gate(self) -> None:
-        """QFT's inverse is synthesised, not a qudit gate class."""
-        inverse = QuditQFTGate(2, 3).inverse()
-        assert isinstance(inverse, Gate)
-        assert not isinstance(inverse, QuditMultiGate)
+    def test_qft_inverse_is_a_qftdg_gate(self) -> None:
+        """QFT's inverse is a qudit gate that keeps its dimensions."""
+        gate = QuditQFTGate(3, 5)
+        inverse = gate.inverse()
+        assert type(inverse) is QuditQFTdgGate
+        assert inverse.dims == gate.dims
+
+    def test_qftdg_inverse_is_a_qft_gate(self) -> None:
+        """Inverting twice gives back the forward transform."""
+        gate = QuditQFTdgGate(3, 5)
+        inverse = gate.inverse()
+        assert type(inverse) is QuditQFTGate
+        assert inverse.dims == gate.dims
+
+    @pytest.mark.parametrize("gate_cls", [QuditQFTGate, QuditQFTdgGate])
+    def test_qft_annotated_inverse_is_not_supported(
+        self,
+        gate_cls: type[QuditMultiGate],
+    ) -> None:
+        """``annotated=True`` is rejected rather than ignored."""
+        with pytest.raises(NotImplementedError, match="annotated"):
+            gate_cls(2, 3).inverse(annotated=True)
 
     def test_qft_inverse_preserves_the_qubit_width(self) -> None:
         """The inverse spans exactly the encoded qubits."""

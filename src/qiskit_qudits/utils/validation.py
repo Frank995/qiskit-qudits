@@ -2,20 +2,46 @@
 
 These always raise plain ``TypeError``/``ValueError``, mirroring what
 ``int()`` would do. Call sites needing a library-specific exception
-(e.g. ``QuditCircuitError``) should catch and translate locally -
-that keeps the translation explicit instead of smuggling an exception
-class through a low-level helper.
+(e.g. ``QuditCircuitError``) translate them explicitly with
+:func:`reraise_as`, so the low-level helpers stay unaware of it.
 """
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from math import isfinite
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
 from qiskit_qudits.utils.consts import MIN_QUDIT_DIM
 from qiskit_qudits.utils.typeguards import is_integral, is_real, is_vector
+
+if TYPE_CHECKING:
+    from collections.abc import Generator
+
+
+@contextmanager
+def reraise_as(error: type[Exception]) -> Generator[None, None, None]:
+    """Re-raise ``TypeError``/``ValueError`` in the block as ``error``.
+
+    Wrap only calls to validation helpers, so that genuine programming
+    errors are not disguised as user-input errors.
+
+    Args:
+        error: The exception class to raise instead.
+
+    Yields:
+        Nothing; the wrapped block runs unchanged.
+
+    Raises:
+        Exception: An instance of ``error``, chained to the original
+            exception.
+    """
+    try:
+        yield
+    except (TypeError, ValueError) as exc:
+        raise error(str(exc)) from exc
 
 
 def validate_integer_range(

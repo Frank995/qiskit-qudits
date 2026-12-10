@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any
 from qiskit.circuit import ControlledGate
 from typing_extensions import override
 
+from qiskit_qudits.circuit.exceptions import QuditCircuitError
 from qiskit_qudits.gates.base.mixins import QuditMultiGateMixin
 from qiskit_qudits.utils.dims import qubits_per_qudit
 
@@ -80,14 +81,15 @@ class QuditControlledGate(ControlledGate, QuditMultiGateMixin):
             label: Optional display label.
 
         Raises:
-            ValueError: If ``control_dims`` is empty. A controlled
-                gate requires at least one control qudit.
+            QuditCircuitError: If ``control_dims`` is empty (a
+                controlled gate requires at least one control qudit),
+                or if any dimension is invalid.
         """
         validated_dims = super()._validate_dims(
             (*control_dims, target_dim),
         )
         if len(validated_dims) < type(self).MIN_QUDITS:
-            raise ValueError(
+            raise QuditCircuitError(
                 "QuditControlledGate requires at least one control "
                 "qudit; got an empty control_dims.",
             )

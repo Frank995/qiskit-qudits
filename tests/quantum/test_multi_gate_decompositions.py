@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from qiskit_qudits.gates import QuditQFTGate, QuditSWAPGate
+from qiskit_qudits.gates import QuditQFTdgGate, QuditQFTGate, QuditSWAPGate
 from tests.helpers import (
     assert_allclose,
     definition_matrix,
@@ -184,3 +184,40 @@ def test_non_power_of_two_qft_definitions_fall_back_to_synthesis(
 ) -> None:
     """Check leaky QFT registers use a single synthesised unitary."""
     _assert_synthesised(QuditQFTGate(num_qudits, dim))
+
+
+@_parametrize_qft(QFT_CONFIGS)
+def test_qftdg_matrix_is_the_adjoint_of_the_qft_matrix(
+    num_qudits: int,
+    dim: int,
+) -> None:
+    """Check QFTdg is exactly the conjugate transpose of QFT."""
+    assert_allclose(
+        gate_matrix(QuditQFTdgGate(num_qudits, dim)),
+        gate_matrix(QuditQFTGate(num_qudits, dim)).conj().T,
+        message="QFTdg is not the adjoint of QFT",
+    )
+
+
+@_parametrize_qft(QFT_CONFIGS)
+def test_qftdg_definition_reproduces_the_gate_matrix(
+    num_qudits: int,
+    dim: int,
+) -> None:
+    """Check the inverted cascade (or synthesis) realises QFTdg."""
+    gate = QuditQFTdgGate(num_qudits, dim)
+
+    assert_allclose(
+        definition_matrix(gate),
+        gate_matrix(gate),
+        message="the decomposition does not implement the gate matrix",
+    )
+
+
+@_parametrize_qft(LEAKY_QFT_CONFIGS)
+def test_non_power_of_two_qftdg_definitions_fall_back_to_synthesis(
+    num_qudits: int,
+    dim: int,
+) -> None:
+    """Check leaky QFTdg registers use a single synthesised unitary."""
+    _assert_synthesised(QuditQFTdgGate(num_qudits, dim))

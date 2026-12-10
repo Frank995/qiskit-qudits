@@ -234,16 +234,16 @@ class TestGlobalPhase:
         """A non-finite angle raises a plain ``ValueError``."""
         # NOTE: `validate_float_finite` deliberately raises the stdlib
         # exceptions, so this is *not* a `QuditCircuitError`.
-        with pytest.raises(ValueError, match="must be finite"):
+        with pytest.raises(QuditCircuitError, match="must be finite"):
             QuditQuantumCircuit(global_phase=value)
 
         circuit = QuditQuantumCircuit()
-        with pytest.raises(ValueError, match="must be finite"):
+        with pytest.raises(QuditCircuitError, match="must be finite"):
             circuit.global_phase = value
 
     def test_non_real_global_phase_is_rejected(self) -> None:
         """A non-numeric angle raises ``TypeError``."""
-        with pytest.raises(TypeError, match="must be a float"):
+        with pytest.raises(QuditCircuitError, match="must be a float"):
             QuditQuantumCircuit(global_phase="zero")
 
 
@@ -345,7 +345,7 @@ class TestLooseObjects:
         # NOTE: Qiskit's `add_bits` rejects the duplicate encoding
         # qubits first, so this is a plain `CircuitError` and *not*
         # the `QuditCircuitError` of `_register_qudits`.
-        with pytest.raises(CircuitError, match="already in circuit"):
+        with pytest.raises(CircuitError, match="already in this circuit"):
             circuit.add_qudits([qudit])
 
     def test_adding_the_same_cldigit_twice_is_rejected(self) -> None:
@@ -354,7 +354,7 @@ class TestLooseObjects:
         circuit = QuditQuantumCircuit()
         circuit.add_cldigits([cldigit])
 
-        with pytest.raises(CircuitError, match="already in circuit"):
+        with pytest.raises(CircuitError, match="already in this circuit"):
             circuit.add_cldigits([cldigit])
 
 

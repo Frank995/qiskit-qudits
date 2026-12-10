@@ -15,6 +15,7 @@ from typing import Any, ClassVar
 import numpy as np
 import pytest
 
+from qiskit_qudits.circuit.exceptions import QuditCircuitError
 from qiskit_qudits.gates.base.mixins import (
     QuditGateMixin,
     QuditPhaseGateMixin,
@@ -154,7 +155,10 @@ class TestDimValidationHook:
     @pytest.mark.parametrize("dim", [2, 3, 7, 16])
     def test_narrowed_bounds_reject_everything_else(self, dim: int) -> None:
         """Dimensions the base class allows can be refused."""
-        with pytest.raises(ValueError, match=r"dim must be in \[4, 6\]"):
+        with pytest.raises(
+            QuditCircuitError,
+            match=r"dim must be in \[4, 6\]",
+        ):
             _NarrowGate._validate_dim(dim)
 
     @pytest.mark.parametrize("dim", [2, 3, 7, 16])
@@ -168,7 +172,10 @@ class TestDimValidationHook:
 
     def test_widening_does_not_leak_into_the_base_class(self) -> None:
         """The default maximum is unaffected by the subclass."""
-        with pytest.raises(ValueError, match=r"dim must be in \[2, 16\]"):
+        with pytest.raises(
+            QuditCircuitError,
+            match=r"dim must be in \[2, 16\]",
+        ):
             QuditGateMixin._validate_dim(32)
 
 
@@ -308,7 +315,7 @@ class TestPhaseMixinValidation:
     )
     def test_non_real_angles_raise_type_error(self, theta: Any) -> None:
         """Booleans and non-numbers are not angles."""
-        with pytest.raises(TypeError, match="theta must be a float"):
+        with pytest.raises(QuditCircuitError, match="theta must be a float"):
             QuditPhaseGateMixin._validate_theta(theta)
 
     @pytest.mark.parametrize(
@@ -318,7 +325,7 @@ class TestPhaseMixinValidation:
     )
     def test_non_finite_angles_raise_value_error(self, theta: Any) -> None:
         """``nan`` and the infinities are rejected."""
-        with pytest.raises(ValueError, match="theta must be finite"):
+        with pytest.raises(QuditCircuitError, match="theta must be finite"):
             QuditPhaseGateMixin._validate_theta(theta)
 
 

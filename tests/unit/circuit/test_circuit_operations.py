@@ -263,7 +263,7 @@ class TestPhaseGateHelper:
 
         # NOTE: the angle is validated by the gate, so this is a plain
         # `ValueError` rather than a `QuditCircuitError`.
-        with pytest.raises(ValueError, match="must be finite"):
+        with pytest.raises(QuditCircuitError, match="must be finite"):
             circuit.p(theta, 0)
 
         assert len(circuit.data) == 0
@@ -470,7 +470,7 @@ class TestSumpHelper:
 
         # NOTE: the angle is validated by the gate, so this is a plain
         # `ValueError` rather than a `QuditCircuitError`.
-        with pytest.raises(ValueError, match="must be finite"):
+        with pytest.raises(QuditCircuitError, match="must be finite"):
             circuit.sump(theta, 0, 1)
 
         assert len(circuit.data) == 0
@@ -868,7 +868,7 @@ class TestInitializeLevels:
         # NOTE: the docstring advertises `QuditCircuitError`, but the
         # check lives in `validate_basis_states`, which raises the
         # stdlib `ValueError`.
-        with pytest.raises(ValueError, match=r"must be in \[0, 2\]"):
+        with pytest.raises(QuditCircuitError, match=r"must be in \[0, 2\]"):
             circuit.initialize_levels(5)
 
         assert len(circuit.data) == 0
@@ -879,7 +879,7 @@ class TestInitializeLevels:
 
         # NOTE: same as above - `validate_basis_states` raises a plain
         # `ValueError`, not the documented `QuditCircuitError`.
-        with pytest.raises(ValueError, match=r"2 state.* for 3 qudit"):
+        with pytest.raises(QuditCircuitError, match=r"2 state.* for 3 qudit"):
             circuit.initialize_levels([0, 1])
 
     def test_a_wrong_token_count_raises_value_error(self) -> None:
@@ -887,7 +887,7 @@ class TestInitializeLevels:
         circuit = QuditQuantumCircuit(3, dim=3)
 
         # NOTE: `parse_level_tokens` also raises a plain `ValueError`.
-        with pytest.raises(ValueError, match="expected 3 whitespace"):
+        with pytest.raises(QuditCircuitError, match="expected 3 whitespace"):
             circuit.initialize_levels("012")
 
 
@@ -940,7 +940,10 @@ class TestInitialize:
         """Amplitude on an invalid basis state is an error."""
         circuit = QuditQuantumCircuit(1, dim=3)
 
-        with pytest.raises(ValueError, match="outside the qudit subspace"):
+        with pytest.raises(
+            QuditCircuitError,
+            match="outside the qudit subspace",
+        ):
             circuit.initialize(np.array([0.0, 0.0, 0.0, 1.0]))
 
         assert len(circuit.data) == 0
@@ -959,7 +962,7 @@ class TestInitialize:
         """The amplitudes must describe a unit vector."""
         circuit = QuditQuantumCircuit(1, dim=3)
 
-        with pytest.raises(ValueError, match="not normalised"):
+        with pytest.raises(QuditCircuitError, match="not normalised"):
             circuit.initialize(np.array([1.0, 1.0, 0.0]))
 
     def test_a_non_vector_is_rejected(self) -> None:

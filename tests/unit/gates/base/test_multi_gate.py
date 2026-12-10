@@ -21,6 +21,7 @@ import numpy as np
 import pytest
 from qiskit.circuit import Gate, QuantumCircuit
 
+from qiskit_qudits.circuit.exceptions import QuditCircuitError
 from qiskit_qudits.gates.base.mixins import QuditMultiGateMixin
 from qiskit_qudits.gates.base.multigate import QuditMultiGate
 
@@ -200,23 +201,26 @@ class TestMultiDimsValidation:
 
     def test_fewer_than_two_qudits_are_rejected(self) -> None:
         """A multi-qudit gate needs at least two operands."""
-        with pytest.raises(ValueError, match="at least 2 qudits"):
+        with pytest.raises(QuditCircuitError, match="at least 2 qudits"):
             _DummyMultiGate([3])
 
     def test_empty_dims_are_rejected(self) -> None:
         """An empty register fails before the arity check."""
-        with pytest.raises(ValueError, match="dims must not be empty"):
+        with pytest.raises(QuditCircuitError, match="dims must not be empty"):
             _DummyMultiGate([])
 
     def test_more_than_max_qudits_are_rejected(self) -> None:
         """The register may hold at most ``MAX_QUDITS`` qudits."""
-        with pytest.raises(ValueError, match="at most 8"):
+        with pytest.raises(QuditCircuitError, match="at most 8"):
             _DummyMultiGate([2] * 9)
 
     @pytest.mark.parametrize("dim", [1, 17])
     def test_out_of_range_dims_are_rejected(self, dim: int) -> None:
         """A single bad entry rejects the whole register."""
-        with pytest.raises(ValueError, match=r"dim must be in \[2, 16\]"):
+        with pytest.raises(
+            QuditCircuitError,
+            match=r"dim must be in \[2, 16\]",
+        ):
             _DummyMultiGate([3, dim])
 
     @pytest.mark.parametrize(
@@ -226,7 +230,7 @@ class TestMultiDimsValidation:
     )
     def test_non_integer_elements_are_rejected(self, dims: list[Any]) -> None:
         """Non-integer dimensions raise ``TypeError``."""
-        with pytest.raises(TypeError, match="dim must be an integer"):
+        with pytest.raises(QuditCircuitError, match="dim must be an integer"):
             _DummyMultiGate(dims)
 
     @pytest.mark.parametrize(
@@ -236,7 +240,10 @@ class TestMultiDimsValidation:
     )
     def test_non_vector_dims_are_rejected(self, dims: Any) -> None:
         """``dims`` must be a one-dimensional sequence."""
-        with pytest.raises(TypeError, match="dims must be a 1-D vector"):
+        with pytest.raises(
+            QuditCircuitError,
+            match="dims must be a 1-D vector",
+        ):
             _DummyMultiGate(dims)
 
 

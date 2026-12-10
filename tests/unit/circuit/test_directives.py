@@ -186,10 +186,10 @@ class TestQuditDirectiveBase:
     @pytest.mark.parametrize(
         ("dim", "error", "message"),
         [
-            (1, ValueError, r"dim must be >= 2"),
-            (0, ValueError, r"dim must be >= 2"),
-            (True, TypeError, "dim must be an integer"),
-            (2.5, TypeError, "dim must be an integer"),
+            (1, QuditCircuitError, r"dim must be >= 2"),
+            (0, QuditCircuitError, r"dim must be >= 2"),
+            (True, QuditCircuitError, "dim must be an integer"),
+            (2.5, QuditCircuitError, "dim must be an integer"),
         ],
     )
     def test_invalid_dimensions_are_rejected(
@@ -403,9 +403,29 @@ class TestQuditMeasure:
         measure = QuditMeasure([3])
         with pytest.raises(
             QuditCircuitError,
-            match=r"cannot measure a 3-level qudit \(2 qubit\(s\)\) into",
+            match="cannot measure a 3-level qudit into a cldigit sized for 2",
         ):
             measure.apply(circuit, qudits, cldigits)
+
+    @pytest.mark.parametrize(
+        ("qudit_dim", "cldigit_dim"),
+        [(4, 3), (3, 4), (5, 8)],
+    )
+    def test_a_cldigit_of_equal_width_but_other_dimension_is_rejected(
+        self,
+        qudit_dim: int,
+        cldigit_dim: int,
+    ) -> None:
+        """Equal widths are not enough: decoding uses the cldigit's dim.
+
+        A ququart measured into a qutrit cldigit would have its valid
+        level 3 reported as leakage.
+        """
+        circuit, qudits, cldigits = build_targets([qudit_dim], [cldigit_dim])
+        assert qudits[0].num_qubits == cldigits[0].num_clbits
+        with pytest.raises(QuditCircuitError, match="cannot measure"):
+            QuditMeasure([qudit_dim]).apply(circuit, qudits, cldigits)
+        assert len(circuit.data) == 0
 
     def test_a_rejected_measurement_leaves_the_circuit_untouched(
         self,
@@ -442,7 +462,7 @@ class TestQuditInitializeLevels:
     ) -> None:
         """A level must lie in ``[0, d - 1]``."""
         with pytest.raises(
-            ValueError,
+            QuditCircuitError,
             match="state for qudit 0 must be in",
         ):
             QuditInitializeLevels([dim], [level])
@@ -451,13 +471,13 @@ class TestQuditInitializeLevels:
         """Padding levels are outside the qudit subspace."""
         # NOTE: d=3 encodes into 2 qubits, so level 3 is representable
         # but invalid; the check is against `dim`, not `2**width`.
-        with pytest.raises(ValueError, match=r"must be in \[0, 2\]"):
+        with pytest.raises(QuditCircuitError, match=r"must be in \[0, 2\]"):
             QuditInitializeLevels([3], [3])
 
     def test_one_level_per_qudit_is_required(self) -> None:
         """The two sequences must have the same length."""
         with pytest.raises(
-            ValueError,
+            QuditCircuitError,
             match=r"got 1 state\(s\) for 2 qudit\(s\)",
         ):
             QuditInitializeLevels([3, 2], [1])
@@ -523,14 +543,14 @@ class TestQuditStatePreparation:
     def test_a_wrong_length_vector_is_rejected(self) -> None:
         """``prod(dims)`` amplitudes are required."""
         with pytest.raises(
-            ValueError,
+            QuditCircuitError,
             match=r"expected 6 amplitude\(s\)",
         ):
             QuditStatePreparation([3, 2], [1.0, 0.0, 0.0])
 
     def test_a_non_normalised_vector_is_rejected(self) -> None:
         """The state must be a unit vector."""
-        with pytest.raises(ValueError, match="not normalised"):
+        with pytest.raises(QuditCircuitError, match="not normalised"):
             QuditStatePreparation([3], [1.0, 1.0, 0.0])
 
     def test_apply_emits_a_single_embedded_initialize(self) -> None:

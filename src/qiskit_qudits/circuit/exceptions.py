@@ -8,7 +8,7 @@ from qiskit_qudits.exceptions import QuditError
 
 
 class QuditCircuitError(QuditError, CircuitError):
-    """Raised when an invalid qudit-circuit operation is attempted.
+    """Raised when an invalid qudit circuit or gate is built.
 
     This inherits from both :class:`QuditError` and Qiskit's
     :class:`~qiskit.circuit.exceptions.CircuitError` so that user code

@@ -11,6 +11,7 @@
     "black-formatter.importStrategy": "fromEnvironment",
     "ruff.enable": true,
     "ruff.importStrategy": "fromEnvironment",
+    "pylint.enabled": false,
     "python.languageServer": "Pylance",
     "python.testing.pytestArgs": [
         "tests"

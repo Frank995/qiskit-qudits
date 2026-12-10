@@ -88,10 +88,10 @@ class TestClDigitConstruction:
     @pytest.mark.parametrize(
         ("dim", "error", "message"),
         [
-            (1, ValueError, r"dim must be >= 2"),
-            (0, ValueError, r"dim must be >= 2"),
-            (True, TypeError, "dim must be an integer"),
-            (2.5, TypeError, "dim must be an integer"),
+            (1, QuditCircuitError, r"dim must be >= 2"),
+            (0, QuditCircuitError, r"dim must be >= 2"),
+            (True, QuditCircuitError, "dim must be an integer"),
+            (2.5, QuditCircuitError, "dim must be an integer"),
         ],
     )
     def test_invalid_dimensions_are_rejected(
