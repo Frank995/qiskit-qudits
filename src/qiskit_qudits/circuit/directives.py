@@ -81,7 +81,7 @@ class QuditDirective(Instruction, ABC):
 
         Raises:
             QuditCircuitError: If a dimension is not an integer
-                :math:`\geq 2`.
+                in ``[2, 16]``.
         """
         with reraise_as(QuditCircuitError):
             self._dims: tuple[int, ...] = tuple(

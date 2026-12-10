@@ -186,8 +186,8 @@ class TestQuditDirectiveBase:
     @pytest.mark.parametrize(
         ("dim", "error", "message"),
         [
-            (1, QuditCircuitError, r"dim must be >= 2"),
-            (0, QuditCircuitError, r"dim must be >= 2"),
+            (1, QuditCircuitError, r"dim must be in \[2, 16\]"),
+            (0, QuditCircuitError, r"dim must be in \[2, 16\]"),
             (True, QuditCircuitError, "dim must be an integer"),
             (2.5, QuditCircuitError, "dim must be an integer"),
         ],

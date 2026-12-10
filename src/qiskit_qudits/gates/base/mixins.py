@@ -7,7 +7,7 @@ from math import prod
 from typing import TYPE_CHECKING, Any, ClassVar
 
 from qiskit_qudits.circuit.exceptions import QuditCircuitError
-from qiskit_qudits.utils.consts import MIN_QUDIT_DIM
+from qiskit_qudits.utils.consts import MAX_QUDIT_DIM, MIN_QUDIT_DIM
 from qiskit_qudits.utils.validation import (
     reraise_as,
     validate_float_finite,
@@ -38,7 +38,7 @@ class QuditGateMixin(ABC):
     """
 
     MIN_DIM: ClassVar[int] = MIN_QUDIT_DIM
-    MAX_DIM: ClassVar[int] = 16
+    MAX_DIM: ClassVar[int] = MAX_QUDIT_DIM
 
     @property
     @abstractmethod

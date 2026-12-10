@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from qiskit_qudits.utils.consts import MIN_QUDIT_DIM
+from qiskit_qudits.utils.consts import MAX_QUDIT_DIM, MIN_QUDIT_DIM
 from qiskit_qudits.utils.typeguards import is_integral, is_real, is_vector
 
 if TYPE_CHECKING:
@@ -147,12 +147,22 @@ def validate_vector(
 
 
 def validate_dim(value: Any) -> int:  # noqa: ANN401
-    """Validate that ``value`` is a valid qudit dimension.
+    """Validate that ``value`` is a supported qudit dimension.
 
     Args:
         value: Candidate qudit dimension.
 
     Returns:
         ``value`` coerced to a plain ``int``.
+
+    Raises:
+        TypeError: If ``value`` is not integer-like.
+        ValueError: If ``value`` is outside
+            ``[MIN_QUDIT_DIM, MAX_QUDIT_DIM]``.
     """
-    return validate_integer_range(value, minimum=MIN_QUDIT_DIM, name="dim")
+    return validate_integer_range(
+        value,
+        minimum=MIN_QUDIT_DIM,
+        maximum=MAX_QUDIT_DIM,
+        name="dim",
+    )

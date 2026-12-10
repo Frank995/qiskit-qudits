@@ -28,9 +28,12 @@ from qiskit_qudits.circuit import (
     QuditQuantumCircuit,
     QuditRegister,
 )
+from qiskit_qudits.circuit.directives import QuditMeasure, QuditReset
 from qiskit_qudits.circuit.exceptions import QuditCircuitError
 from qiskit_qudits.exceptions import QuditError
 from qiskit_qudits.gates import QuditQFTdgGate, QuditQFTGate, QuditXGate
+from qiskit_qudits.gates.base.mixins import QuditGateMixin
+from qiskit_qudits.utils.consts import MAX_QUDIT_DIM
 from qiskit_qudits.utils.encoding import decode_bitstring, decode_counts
 
 if TYPE_CHECKING:
@@ -309,7 +312,10 @@ class TestInputValidation:
 
     def test_dim_zero_is_reported_as_an_invalid_dimension(self) -> None:
         """``dim=0`` used to be mistaken for a missing ``dim``."""
-        with pytest.raises(QuditCircuitError, match="dim must be >= 2"):
+        with pytest.raises(
+            QuditCircuitError,
+            match=r"dim must be in \[2, 16\]",
+        ):
             QuditQuantumCircuit(1, dim=0)
 
     def test_unknown_leakage_policy_is_rejected_by_the_helpers(self) -> None:
@@ -324,6 +330,64 @@ class TestInputValidation:
         circuit = QuditQuantumCircuit(1, 1, dim=3)
         with pytest.raises(QuditCircuitError, match="on_invalid"):
             circuit.decode_counts({"00": 1}, on_invalid="dorp")  # type: ignore[arg-type]
+
+
+class TestDimensionLimit:
+    """Circuits share the gates' upper bound on the qudit dimension.
+
+    ``QuditQuantumCircuit(1, dim=32)`` used to build, initialise and
+    measure fine, while every gate on it was rejected.
+    """
+
+    @pytest.mark.parametrize(
+        "factory",
+        [
+            lambda: QuditQuantumCircuit(1, dim=17),
+            lambda: QuditQuantumCircuit(1, 1, dim=32),
+            lambda: QuditRegister(1, 17),
+            lambda: QuditRegister.from_dims([3, 17]),
+            lambda: ClDigitRegister(1, 17),
+            lambda: ClDigitRegister.from_dims([3, 32]),
+            lambda: Qudit(17),
+            lambda: ClDigit(17),
+            lambda: QuditMeasure([17]),
+            lambda: QuditReset([3, 17]),
+        ],
+        ids=[
+            "circuit",
+            "circuit-with-cldigits",
+            "qudit-register",
+            "qudit-register-from-dims",
+            "cldigit-register",
+            "cldigit-register-from-dims",
+            "qudit",
+            "cldigit",
+            "measure",
+            "reset",
+        ],
+    )
+    def test_dimensions_above_the_maximum_are_rejected(
+        self,
+        factory: Callable[[], object],
+    ) -> None:
+        """Every circuit-side object enforces the same bound."""
+        with pytest.raises(
+            QuditCircuitError,
+            match=r"dim must be in \[2, 16\]",
+        ):
+            factory()
+
+    def test_the_maximum_dimension_is_accepted_end_to_end(self) -> None:
+        """A ``d = 16`` circuit still takes gates and measurements."""
+        circuit = QuditQuantumCircuit(1, 1, dim=MAX_QUDIT_DIM)
+        circuit.initialize_levels(15)
+        circuit.x(0)
+        circuit.measure(0, 0)
+        assert circuit.dims == (16,)
+
+    def test_circuits_and_gates_share_one_bound(self) -> None:
+        """The limit is defined once, in :mod:`qiskit_qudits.utils.consts`."""
+        assert QuditGateMixin.MAX_DIM == MAX_QUDIT_DIM == 16
 
 
 class TestExceptionHierarchy:

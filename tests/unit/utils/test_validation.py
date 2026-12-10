@@ -14,7 +14,7 @@ from typing import Any
 import numpy as np
 import pytest
 
-from qiskit_qudits.utils.consts import MIN_QUDIT_DIM
+from qiskit_qudits.utils.consts import MAX_QUDIT_DIM, MIN_QUDIT_DIM
 from qiskit_qudits.utils.validation import (
     validate_dim,
     validate_float_finite,
@@ -351,7 +351,7 @@ class TestValidateDim:
         value: int,
     ) -> None:
         """The lower bound is :data:`MIN_QUDIT_DIM`."""
-        with pytest.raises(ValueError, match=r"^dim must be >= 2"):
+        with pytest.raises(ValueError, match=r"^dim must be in \[2, 16\]"):
             validate_dim(value)
 
     def test_accepts_the_minimum_dimension(self) -> None:
@@ -364,16 +364,26 @@ class TestValidateDim:
         with pytest.raises(TypeError, match=r"^dim must be an integer"):
             validate_dim(value)
 
-    def test_has_no_upper_bound(self) -> None:
-        """Arbitrarily large dimensions are accepted."""
-        assert validate_dim(10**9) == 10**9
+    def test_accepts_the_maximum_dimension(self) -> None:
+        """``MAX_QUDIT_DIM`` itself is valid."""
+        assert validate_dim(MAX_QUDIT_DIM) == 16
+
+    @pytest.mark.parametrize("value", [17, 32, 10**9])
+    def test_rejects_dimensions_above_the_maximum(
+        self,
+        value: int,
+    ) -> None:
+        """The upper bound is :data:`MAX_QUDIT_DIM`."""
+        with pytest.raises(ValueError, match=r"^dim must be in \[2, 16\]"):
+            validate_dim(value)
 
     @pytest.mark.parametrize("value", list(ALL_DIMS))
     def test_matches_the_delegated_call(self, value: int) -> None:
-        """It is exactly ``validate_integer_range`` with minimum 2."""
+        """It is exactly ``validate_integer_range`` over the bounds."""
         expected = validate_integer_range(
             value,
             minimum=MIN_QUDIT_DIM,
+            maximum=MAX_QUDIT_DIM,
             name="dim",
         )
         assert validate_dim(value) == expected

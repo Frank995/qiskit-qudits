@@ -55,7 +55,10 @@ class TestQuditDimensionValidation:
     @pytest.mark.parametrize("dim", [-3, 0, 1])
     def test_dimension_below_two_is_rejected(self, dim: int) -> None:
         """A qudit needs at least two levels."""
-        with pytest.raises(QuditCircuitError, match=r"dim must be >= 2"):
+        with pytest.raises(
+            QuditCircuitError,
+            match=r"dim must be in \[2, 16\]",
+        ):
             Qudit(dim)
 
     @pytest.mark.parametrize("dim", [True, False, 3.0, 2.5, "3", None])
@@ -245,7 +248,10 @@ class TestQuditRegisterConstruction:
 
     def test_from_dims_validates_every_dimension(self) -> None:
         """A single bad entry rejects the whole register."""
-        with pytest.raises(QuditCircuitError, match=r"dim must be >= 2"):
+        with pytest.raises(
+            QuditCircuitError,
+            match=r"dim must be in \[2, 16\]",
+        ):
             QuditRegister.from_dims([2, 1, 8])
 
     def test_auto_generated_names_use_the_q_prefix(self) -> None:

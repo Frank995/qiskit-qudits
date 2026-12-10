@@ -66,7 +66,7 @@ class Qudit:
 
         Args:
             dim: Dimension :math:`d` of the qudit
-                (:math:`d \geq 2`).
+                (:math:`2 \leq d \leq 16`).
             qubits: The encoding qubits, least significant first. When
                 ``None``, fresh registerless
                 :class:`~qiskit.circuit.Qubit` objects are created.
@@ -75,7 +75,7 @@ class Qudit:
 
         Raises:
             QuditCircuitError: If ``dim`` is not an integer
-                of at least 2, if the number of supplied qubits does
+                in ``[2, 16]``, if the number of supplied qubits does
                 not match :math:`\lceil \log_2 d \rceil`, or if
                 duplicate qubits are supplied.
         """
@@ -202,7 +202,7 @@ class QuditRegister:
 
         Raises:
             QuditCircuitError: If ``size`` is not a non-negative
-                integer, ``dim`` is not an integer of at least 2, or
+                integer, ``dim`` is not an integer in ``[2, 16]``, or
                 ``name`` is an empty string.
         """
         with reraise_as(QuditCircuitError):
@@ -230,7 +230,7 @@ class QuditRegister:
 
         Raises:
             QuditCircuitError: If a dimension is not an integer
-                of at least 2, or ``name`` is an empty string.
+                in ``[2, 16]``, or ``name`` is an empty string.
         """
         with reraise_as(QuditCircuitError):
             validated = tuple(validate_dim(dim) for dim in dims)
