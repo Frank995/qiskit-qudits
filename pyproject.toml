@@ -9,7 +9,7 @@ build-backend = "setuptools.build_meta"
 name = "qiskit-qudits"
 dynamic = ["version"]
 dependencies = [
-  "qiskit>=2.0.0"
+  "qiskit>=2.2,<3"
 ]
 requires-python = ">=3.11"
 authors = [
@@ -18,7 +18,8 @@ authors = [
 maintainers = []
 description = "Qiskit extension to simulate quantum qudits with qubits."
 readme = "README.md"
-license = { text = "AGPL v3" }
+license = "AGPL-3.0-or-later AND Apache-2.0"
+license-files = ["LICENSE", "LICENSE-APACHE"]
 keywords = [
     "qiskit",
     "quantum circuit",
@@ -41,7 +42,7 @@ classifiers = [
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Topic :: Scientific/Engineering :: Quantum Computing",
-    "Development Status :: 4 - Beta",
+    "Development Status :: 5 - Production/Stable",
 ]
 
 [project.optional-dependencies]

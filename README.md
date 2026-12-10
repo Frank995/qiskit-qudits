@@ -25,12 +25,12 @@ qc.measure([0, 1], [0, 1])
 
 ## Documentation
 
-For a practical walkthrough, see the [example notebook](example.ipynb). For general Qiskit inquiries, refer to the official [IBM Quantum Documentation](https://quantum.cloud.ibm.com/docs/).
+For a practical walkthrough, see the [example notebook](https://github.com/Frank995/qiskit-qudits/blob/main/example.ipynb). For general Qiskit inquiries, refer to the official [IBM Quantum Documentation](https://quantum.cloud.ibm.com/docs/).
 
 ## Citation
 
-To cite this library, please use the attached [`CITATION.bib`](CITATION.bib) file.
+To cite this library, please use the attached [`CITATION.bib`](https://github.com/Frank995/qiskit-qudits/blob/main/CITATION.bib) file.
 
 ## License
 
-Distributed under the [AGPL v3 License](LICENSE), except for Qiskit stubs, which retain their original [Apache 2.0 License](LICENSE-APACHE).
+Distributed under the [AGPL v3 License](https://github.com/Frank995/qiskit-qudits/blob/main/LICENSE) or any later version, except for Qiskit stubs, which retain their original [Apache 2.0 License](https://github.com/Frank995/qiskit-qudits/blob/main/LICENSE-APACHE).
