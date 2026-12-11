@@ -307,8 +307,7 @@ class ClDigitRegister:
     def __repr__(self) -> str:
         """Return a short, unambiguous representation."""
         return (
-            f"ClDigitRegister({self.size}, dims={self._dims}, "
-            f"'{self._name}')"
+            f"ClDigitRegister({self.size}, dims={self._dims}, '{self._name}')"
         )
 
     def __copy__(self) -> Self:

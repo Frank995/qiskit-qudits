@@ -380,8 +380,7 @@ class TestInverse:
         """``annotated=True`` is rejected, naming the gate class."""
         gate = make_gate(gate_cls)
         expected = (
-            "annotated inverse is not yet supported for "
-            f"{gate_cls.__name__}"
+            f"annotated inverse is not yet supported for {gate_cls.__name__}"
         )
         with pytest.raises(NotImplementedError, match=expected):
             gate.inverse(annotated=True)

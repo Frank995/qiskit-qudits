@@ -99,10 +99,8 @@ class QuditNOTGate(QuditGate):
         """
         d = self.dim
         unitary = np.eye(self.hilbert_dim, dtype=np.complex128)
-        unitary[:d, :d] = (
-            np.flipud(  # pyright: ignore[reportUnknownMemberType]
-                unitary[:d, :d],
-            )
+        unitary[:d, :d] = np.flipud(  # pyright: ignore[reportUnknownMemberType]
+            unitary[:d, :d],
         )
         return unitary
 

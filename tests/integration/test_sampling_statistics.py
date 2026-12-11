@@ -222,9 +222,9 @@ class TestSampledFrequenciesMatchTheState:
         for level, (sampled, predicted) in enumerate(
             zip(sampled_marginal, expected_marginal, strict=True),
         ):
-            assert (
-                abs(sampled - predicted) <= FREQUENCY_ATOL
-            ), f"level {level}: {sampled:.4f} vs {predicted:.4f}"
+            assert abs(sampled - predicted) <= FREQUENCY_ATOL, (
+                f"level {level}: {sampled:.4f} vs {predicted:.4f}"
+            )
 
 
 class TestUniformSuperposition:

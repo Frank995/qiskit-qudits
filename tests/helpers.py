@@ -264,9 +264,9 @@ def assert_distribution_close(
         shots: Total number of shots drawn.
         atol: Allowed absolute deviation of each frequency.
     """
-    assert (
-        sum(observed.values()) == shots
-    ), f"expected {shots} shots, got {sum(observed.values())}"
+    assert sum(observed.values()) == shots, (
+        f"expected {shots} shots, got {sum(observed.values())}"
+    )
     unexpected = {
         outcome: count
         for outcome, count in observed.items()

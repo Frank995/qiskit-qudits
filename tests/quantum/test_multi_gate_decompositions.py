@@ -75,9 +75,9 @@ def _assert_synthesised(gate: Gate) -> None:
     """Assert the definition is a single synthesised unitary block."""
     definition = gate.definition
     assert definition is not None
-    assert (
-        len(definition.data) == 1
-    ), f"expected one synthesised block, got {_operation_names(gate)}"
+    assert len(definition.data) == 1, (
+        f"expected one synthesised block, got {_operation_names(gate)}"
+    )
     instruction = definition.data[0]
     assert instruction.operation.name == "unitary"
     assert len(instruction.qubits) == gate.num_qubits

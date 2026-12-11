@@ -10,7 +10,11 @@ Install `qiskit-qudits` via `pip`:
 pip install qiskit-qudits
 ```
 
-> **Note:** `qiskit-aer` is not a direct dependency, but it is required to run simulations or execute the example notebook.
+`qiskit-aer` is not installed by default, but it is required to run simulations or execute the example notebook. To include it:
+
+```bash
+pip install "qiskit-qudits[aer]"
+```
 
 ## Quick Start
 
