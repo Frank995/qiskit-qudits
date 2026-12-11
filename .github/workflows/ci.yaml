@@ -38,6 +38,7 @@ jobs:
         run: ruff check .
 
       - name: Type checking (Pyright)
+        if: matrix.python-version >= '3.12'
         run: pyright
 
       - name: Unit tests (Pytest)
