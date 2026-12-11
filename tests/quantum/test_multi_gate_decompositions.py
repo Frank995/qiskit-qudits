@@ -7,7 +7,8 @@ exist and both are checked:
 
 * when every register dimension is a power of two, hand-written
   constructions are used (the SUMXdg-SUMX-SUMXdg-K sequence for
-  ``SWAP`` and the H/SUMP/SWAP cascade for ``QFT``);
+  ``SWAP``, the Hdg/SUMP/SWAP cascade for ``QFT`` and its exact
+  mirror image for ``QFTdg``);
 * the remaining dimensions fall back to generic unitary synthesis.
 """
 
@@ -19,7 +20,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from qiskit_qudits.gates import QuditQFTGate, QuditSWAPGate
+from qiskit_qudits.gates import QuditQFTdgGate, QuditQFTGate, QuditSWAPGate
 from tests.helpers import (
     assert_allclose,
     definition_matrix,
@@ -75,9 +76,9 @@ def _assert_synthesised(gate: Gate) -> None:
     """Assert the definition is a single synthesised unitary block."""
     definition = gate.definition
     assert definition is not None
-    assert (
-        len(definition.data) == 1
-    ), f"expected one synthesised block, got {_operation_names(gate)}"
+    assert len(definition.data) == 1, (
+        f"expected one synthesised block, got {_operation_names(gate)}"
+    )
     instruction = definition.data[0]
     assert instruction.operation.name == "unitary"
     assert len(instruction.qubits) == gate.num_qubits
@@ -100,13 +101,12 @@ def test_qft_definition_reproduces_the_gate_matrix(
     num_qudits: int,
     dim: int,
 ) -> None:
-    """Check the H/SUMP/SWAP cascade realises the QFT matrix."""
-    # NOTE: the structured branch composes the library's H, which is
-    # the *inverse* DFT (``H|k> ~ w^{-jk}``, see ``test_gate_algebra``),
-    # with positive SUMP angles. A failure here for d in {4, 8, 16}
-    # means the cascade produces conjugated cross-qudit phases and
-    # disagrees with ``_build_unitary``; for d = 2 the two conventions
-    # coincide, which is why qubit-only registers pass.
+    """Check the Hdg/SUMP/SWAP cascade realises the QFT matrix."""
+    # NOTE: the structured branch must use Hdg, the forward Fourier
+    # transform (``Hdg|k> ~ w^{+jk}``, see ``test_gate_algebra``), to
+    # match the positive SUMP angles. Using H instead conjugates the
+    # single-qudit phases; for d = 2 the two coincide, so only
+    # d in {4, 8, 16} would catch that mistake.
     gate = QuditQFTGate(num_qudits, dim)
 
     assert_allclose(
@@ -184,3 +184,88 @@ def test_non_power_of_two_qft_definitions_fall_back_to_synthesis(
 ) -> None:
     """Check leaky QFT registers use a single synthesised unitary."""
     _assert_synthesised(QuditQFTGate(num_qudits, dim))
+
+
+@_parametrize_qft(QFT_CONFIGS)
+def test_qftdg_matrix_is_the_adjoint_of_the_qft_matrix(
+    num_qudits: int,
+    dim: int,
+) -> None:
+    """Check QFTdg is exactly the conjugate transpose of QFT."""
+    assert_allclose(
+        gate_matrix(QuditQFTdgGate(num_qudits, dim)),
+        gate_matrix(QuditQFTGate(num_qudits, dim)).conj().T,
+        message="QFTdg is not the adjoint of QFT",
+    )
+
+
+@_parametrize_qft(QFT_CONFIGS)
+def test_qftdg_definition_reproduces_the_gate_matrix(
+    num_qudits: int,
+    dim: int,
+) -> None:
+    """Check the inverted cascade (or synthesis) realises QFTdg."""
+    gate = QuditQFTdgGate(num_qudits, dim)
+
+    assert_allclose(
+        definition_matrix(gate),
+        gate_matrix(gate),
+        message="the decomposition does not implement the gate matrix",
+    )
+
+
+@_parametrize_qft(DENSE_QFT_CONFIGS)
+def test_power_of_two_qftdg_definitions_use_the_qudit_gate_cascade(
+    num_qudits: int,
+    dim: int,
+) -> None:
+    """Check the QFTdg cascade has the textbook gate counts."""
+    counter = Counter(_operation_names(QuditQFTdgGate(num_qudits, dim)))
+
+    assert counter == Counter(
+        {
+            "H": num_qudits,
+            "SUMP": num_qudits * (num_qudits - 1) // 2,
+            "SWAP": num_qudits // 2,
+        },
+    )
+
+
+@_parametrize_qft(DENSE_QFT_CONFIGS)
+def test_power_of_two_qftdg_cascade_mirrors_the_qft_cascade(
+    num_qudits: int,
+    dim: int,
+) -> None:
+    """Check QFTdg runs QFT's cascade backwards, each gate inverted.
+
+    Gate by gate, the inverse cascade must be the forward one read in
+    reverse order with every gate replaced by its inverse (``Hdg`` by
+    ``H``, ``SUMP(theta)`` by ``SUMP(-theta)``) on the same qubits.
+    """
+    forward = QuditQFTGate(num_qudits, dim).definition
+    backward = QuditQFTdgGate(num_qudits, dim).definition
+    assert forward is not None
+    assert backward is not None
+    assert len(backward.data) == len(forward.data)
+
+    for step, (inverted, original) in enumerate(
+        zip(backward.data, reversed(forward.data), strict=True),
+    ):
+        expected = original.operation.inverse()
+        message = f"step {step} does not mirror the QFT cascade"
+        assert inverted.operation.name == expected.name, message
+        assert inverted.operation.params == pytest.approx(
+            expected.params,
+        ), message
+        assert [backward.find_bit(bit).index for bit in inverted.qubits] == [
+            forward.find_bit(bit).index for bit in original.qubits
+        ], message
+
+
+@_parametrize_qft(LEAKY_QFT_CONFIGS)
+def test_non_power_of_two_qftdg_definitions_fall_back_to_synthesis(
+    num_qudits: int,
+    dim: int,
+) -> None:
+    """Check leaky QFTdg registers use a single synthesised unitary."""
+    _assert_synthesised(QuditQFTdgGate(num_qudits, dim))

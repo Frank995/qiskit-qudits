@@ -4,13 +4,12 @@
         79
     ],
     "[python]": {
-        "editor.defaultFormatter": "ms-python.black-formatter",
+        "editor.defaultFormatter": "charliermarsh.ruff",
         "editor.formatOnSave": false,
     },
-    "black-formatter.cwd": "${workspaceFolder}",
-    "black-formatter.importStrategy": "fromEnvironment",
     "ruff.enable": true,
     "ruff.importStrategy": "fromEnvironment",
+    "pylint.enabled": false,
     "python.languageServer": "Pylance",
     "python.testing.pytestArgs": [
         "tests"

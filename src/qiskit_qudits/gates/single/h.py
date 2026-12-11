@@ -30,6 +30,16 @@ class QuditHGate(QuditGate):
         \omega^{-k j} \lvert j \rangle, \quad \omega =
         e^{\frac{i 2 \pi}{d}}, \quad k \in \{0, \dots, d-1\}
 
+    .. note::
+        This is the *inverse* discrete Fourier transform, i.e. the
+        opposite sign convention to
+        :class:`~qiskit_qudits.gates.QuditQFTGate` and to sources that
+        define :math:`H_d` as the forward DFT. A single-qudit QFT is
+        therefore :class:`QuditHdgGate`, and
+        :math:`H X H^\dagger = Z^\dagger`,
+        :math:`H Z H^\dagger = X`. For :math:`d = 2` both conventions
+        coincide with the qubit Hadamard.
+
     Basis states outside the valid qudit subspace are fixed points,
     keeping the full :math:`2^n \times 2^n` matrix unitary.
 
@@ -147,6 +157,11 @@ class QuditHdgGate(QuditGate):
         H_d^\dagger \lvert k \rangle = \frac{1}{\sqrt{d}}
         \sum_{j=0}^{d-1} \omega^{k j} \lvert j \rangle, \quad \omega =
         e^{\frac{i 2 \pi}{d}}, \quad k \in \{0, \dots, d-1\}
+
+    .. note::
+        This is the *forward* discrete Fourier transform, with the same
+        sign convention as :class:`~qiskit_qudits.gates.QuditQFTGate`
+        (see :class:`QuditHGate`).
 
     Basis states outside the valid qudit subspace are fixed points,
     keeping the full :math:`2^n \times 2^n` matrix unitary.

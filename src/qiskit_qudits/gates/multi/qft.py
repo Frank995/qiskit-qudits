@@ -1,18 +1,19 @@
-"""Implementation of the QFT-Gate class for multi-qudit operations."""
+"""Implementation of the QFT and QFTdg gate classes for multi-qudit operations."""  # noqa: E501, W505
 
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, ClassVar, cast
 
 import numpy as np
-from qiskit.circuit import Gate, QuantumCircuit
+from qiskit.circuit import QuantumCircuit
 from typing_extensions import override
 
+from qiskit_qudits.circuit.exceptions import QuditCircuitError
 from qiskit_qudits.gates.base.multigate import QuditMultiGate
 from qiskit_qudits.gates.controlled.sump import QuditSUMPGate
 from qiskit_qudits.gates.multi.swap import QuditSWAPGate
 from qiskit_qudits.gates.single.h import QuditHdgGate
-from qiskit_qudits.utils.validation import is_integral
+from qiskit_qudits.utils.typeguards import is_integral
 
 if TYPE_CHECKING:
     from qiskit_qudits.utils.consts import IntLike
@@ -62,10 +63,11 @@ class QuditQFTGate(QuditMultiGate):
             label: An optional label for the gate.
 
         Raises:
-            TypeError: If ``num_qudits`` is not an integer-like object.
+            QuditCircuitError: If ``num_qudits`` is not an integer, or
+                on an invalid number of qudits or dimension.
         """
         if not is_integral(num_qudits):
-            raise TypeError(
+            raise QuditCircuitError(
                 f"num_qudits must be an integer, "
                 f"got {type(num_qudits).__name__}.",
             )
@@ -156,10 +158,7 @@ class QuditQFTGate(QuditMultiGate):
         return unitary
 
     @override
-    def inverse(  # pyright: ignore[reportIncompatibleMethodOverride]
-        self,
-        annotated: bool = False,
-    ) -> Gate:
+    def inverse(self, annotated: bool = False) -> QuditQFTdgGate:
         r"""Return the inverse gate.
 
         Args:
@@ -168,7 +167,8 @@ class QuditQFTGate(QuditMultiGate):
                 (not yet supported).
 
         Returns:
-            A fresh :class:`Gate` with the inverse QFT.
+            A fresh :class:`QuditQFTdgGate` over the same number of
+            qudits and dimension.
 
         Raises:
             NotImplementedError: if ``annotated=True`` is requested.
@@ -178,4 +178,117 @@ class QuditQFTGate(QuditMultiGate):
                 "annotated inverse is not yet supported for "
                 f"{type(self).__name__}.",
             )
-        return cast("QuantumCircuit", self.definition).inverse().to_gate()
+        return QuditQFTdgGate(self.num_qudits, self.dims[0])
+
+
+class QuditQFTdgGate(QuditMultiGate):
+    r"""Qudit inverse QFT-gate.
+
+    The adjoint of :class:`QuditQFTGate`, acting on the
+    :math:`d^n`-dimensional computational subspace of :math:`n` qudits
+    sharing the same dimension :math:`d`.
+
+    .. math::
+
+        QFT^\dagger \lvert y \rangle = \frac{1}{\sqrt{d^n}}
+            \sum_{x=0}^{d^n - 1} \omega^{-xy} \lvert x \rangle,
+            \quad \omega = e^{i 2\pi / d^n}
+
+    with the same digit ordering as :class:`QuditQFTGate` (qudit 0
+    holds the least-significant digit).
+
+    Basis states outside the valid qudit subspace of any qudit are
+    fixed points, keeping the full :math:`2^n \times 2^n` matrix
+    unitary.
+
+    When every qudit dimension is a power of two, the decomposition is
+    the inverse of :class:`QuditQFTGate`'s cascade rather than unitary
+    synthesis, so that transpiler and optimisation passes can
+    recognise it.
+    """
+
+    gate_name: ClassVar[str] = "QFTdg"
+
+    def __init__(
+        self,
+        num_qudits: IntLike,
+        dim: IntLike,
+        *,
+        label: str | None = None,
+    ) -> None:
+        """Create a qudit inverse QFT-gate.
+
+        Args:
+            num_qudits: The number of qudits the transform acts on.
+            dim: The dimension of each qudit the gate operates on.
+            label: An optional label for the gate.
+
+        Raises:
+            QuditCircuitError: If ``num_qudits`` is not an integer, or
+                on an invalid number of qudits or dimension.
+        """
+        if not is_integral(num_qudits):
+            raise QuditCircuitError(
+                f"num_qudits must be an integer, "
+                f"got {type(num_qudits).__name__}.",
+            )
+
+        super().__init__(
+            type(self).gate_name,
+            [dim] * int(num_qudits),
+            [],
+            label=label,
+        )
+
+    def _forward(self) -> QuditQFTGate:
+        """Return the forward transform this gate inverts."""
+        return QuditQFTGate(self.num_qudits, self.dims[0])
+
+    def _define(self) -> None:
+        """Lazily build the qubit-level circuit decomposition."""
+        name = self.label if self.label is not None else self.name
+        if self.fills_hilbert_space:
+            qc = cast("QuantumCircuit", self._forward().definition).inverse()
+            qc.name = name
+        else:
+            # Fall back to unitary synthesis.
+            qc = QuantumCircuit(self.num_qubits, name=name)
+            qc.unitary(
+                self._build_unitary(),
+                list(range(self.num_qubits)),
+                label=type(self).gate_name,
+            )
+
+        self.definition = qc
+
+    def _build_unitary(self) -> np.typing.NDArray[np.complex128]:
+        r"""Construct the unitary matrix for the inverse QFT gate.
+
+        Returns:
+            A :math:`(2^n, 2^n)` complex unitary matrix representing
+            the qudit inverse QFT.
+        """
+        return np.array(self._forward(), dtype=np.complex128).conj().T
+
+    @override
+    def inverse(self, annotated: bool = False) -> QuditQFTGate:
+        r"""Return the inverse gate.
+
+        Args:
+            annotated: when ``True``, return an
+                :class:`~qiskit.circuit.AnnotatedOperation`
+                (not yet supported).
+
+        Returns:
+            A fresh :class:`QuditQFTGate` over the same number of
+            qudits and dimension.
+
+        Raises:
+            NotImplementedError: if ``annotated=True`` is requested.
+        """
+        if annotated:
+            raise NotImplementedError(
+                "annotated inverse is not yet supported for "
+                f"{type(self).__name__}.",
+            )
+        return self._forward()

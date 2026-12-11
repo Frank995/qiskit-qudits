@@ -222,9 +222,9 @@ class TestSampledFrequenciesMatchTheState:
         for level, (sampled, predicted) in enumerate(
             zip(sampled_marginal, expected_marginal, strict=True),
         ):
-            assert (
-                abs(sampled - predicted) <= FREQUENCY_ATOL
-            ), f"level {level}: {sampled:.4f} vs {predicted:.4f}"
+            assert abs(sampled - predicted) <= FREQUENCY_ATOL, (
+                f"level {level}: {sampled:.4f} vs {predicted:.4f}"
+            )
 
 
 class TestUniformSuperposition:
@@ -437,6 +437,75 @@ class TestProductDistributions:
             shots=shots,
             atol=FREQUENCY_ATOL,
         )
+
+
+class TestEntangledCorrelations:
+    """Two-qudit gates survive transpilation onto a simulator.
+
+    Sampling runs the gates' qubit-level decompositions, so the
+    power-of-two dimensions here exercise the structured SUMX/SWAP
+    cascades rather than the gates' matrices.
+    """
+
+    @pytest.mark.parametrize("dim", KEYSTONE_DIMS, ids=KEYSTONE_IDS)
+    def test_sumx_correlates_the_two_measured_levels(
+        self,
+        dim: int,
+        shots: int,
+        seed: int,
+    ) -> None:
+        """H then SUMX only ever yields (j, j), each with 1/d."""
+        circuit = QuditQuantumCircuit(2, dim=dim)
+        circuit.h(0)
+        circuit.sumx(0, 1)
+        circuit.measure_all()
+
+        observed = sample_levels(circuit, shots=shots, seed=seed)
+
+        expected = {(level, level): 1 / dim for level in range(dim)}
+        assert_distribution_close(
+            observed,
+            expected,
+            shots=shots,
+            atol=FREQUENCY_ATOL,
+        )
+
+    @pytest.mark.parametrize("dim", KEYSTONE_DIMS, ids=KEYSTONE_IDS)
+    def test_swap_moves_a_level_onto_the_other_qudit(
+        self,
+        dim: int,
+        shots: int,
+        seed: int,
+    ) -> None:
+        """|d - 1, 0> becomes |0, d - 1> on every shot."""
+        circuit = QuditQuantumCircuit(2, dim=dim)
+        for _ in range(dim - 1):
+            circuit.x(0)
+        circuit.swap(0, 1)
+        circuit.measure_all()
+
+        observed = sample_levels(circuit, shots=shots, seed=seed)
+
+        assert_deterministic_outcome(observed, (0, dim - 1), shots=shots)
+
+    @pytest.mark.parametrize("dim", KEYSTONE_DIMS, ids=KEYSTONE_IDS)
+    def test_sump_between_fourier_transforms_acts_as_sumx(
+        self,
+        dim: int,
+        shots: int,
+        seed: int,
+    ) -> None:
+        """Hdg, SUMP(pi), H on the target add the control level."""
+        circuit = QuditQuantumCircuit(2, dim=dim)
+        circuit.x(0)
+        circuit.hdg(1)
+        circuit.sump(np.pi, 0, 1)
+        circuit.h(1)
+        circuit.measure_all()
+
+        observed = sample_levels(circuit, shots=shots, seed=seed)
+
+        assert_deterministic_outcome(observed, (1, 1), shots=shots)
 
 
 class TestMeasurementIsBasisFaithful:

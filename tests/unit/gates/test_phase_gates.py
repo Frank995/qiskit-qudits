@@ -18,6 +18,7 @@ from typing import Any
 import numpy as np
 import pytest
 
+from qiskit_qudits.circuit.exceptions import QuditCircuitError
 from qiskit_qudits.gates import (
     QuditPGate,
     QuditSdgGate,
@@ -181,7 +182,7 @@ class TestQuditPGateAngle:
     )
     def test_non_real_angles_are_rejected(self, theta: Any) -> None:
         """Validation happens at construction, not at first use."""
-        with pytest.raises(TypeError, match="theta must be a float"):
+        with pytest.raises(QuditCircuitError, match="theta must be a float"):
             QuditPGate(3, theta)
 
     @pytest.mark.parametrize(
@@ -191,7 +192,7 @@ class TestQuditPGateAngle:
     )
     def test_non_finite_angles_are_rejected(self, theta: float) -> None:
         """A non-finite phase would produce a non-unitary matrix."""
-        with pytest.raises(ValueError, match="theta must be finite"):
+        with pytest.raises(QuditCircuitError, match="theta must be finite"):
             QuditPGate(3, theta)
 
     def test_the_angle_is_required(self) -> None:

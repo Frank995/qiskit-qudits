@@ -23,7 +23,7 @@ from __future__ import annotations
 
 from collections import Counter
 from math import prod
-from typing import TYPE_CHECKING, Literal, TypeAlias
+from typing import TYPE_CHECKING, Literal, TypeAlias, get_args
 
 import numpy as np
 
@@ -38,6 +38,7 @@ if TYPE_CHECKING:
 #: What to do with a decoded value that falls outside the qudit subspace
 #: (i.e. ``value >= dim``), which is a signature of leakage.
 InvalidPolicy: TypeAlias = Literal["keep", "drop", "raise"]
+_INVALID_POLICIES: tuple[str, ...] = get_args(InvalidPolicy)
 
 #: A decoded shot: one level per :class:`.ClDigit`,
 # in clbit-index order.
@@ -132,6 +133,22 @@ def _split_bitstring(
     return tuple(chunks)
 
 
+def _check_invalid_policy(on_invalid: str) -> None:
+    """Reject an unknown leakage policy instead of ignoring it.
+
+    Args:
+        on_invalid: The policy passed by the caller.
+
+    Raises:
+        ValueError: If ``on_invalid`` is not an :data:`InvalidPolicy`.
+    """
+    if on_invalid not in _INVALID_POLICIES:
+        raise ValueError(
+            f"on_invalid must be one of {_INVALID_POLICIES}, "
+            f"got {on_invalid!r}.",
+        )
+
+
 def decode_bitstring(
     bitstring: str,
     widths: Sequence[int],
@@ -155,9 +172,10 @@ def decode_bitstring(
         discarded because of ``on_invalid='drop'``.
 
     Raises:
-        ValueError: On a width mismatch, or on leakage when
-            ``on_invalid='raise'``.
+        ValueError: On a width mismatch, an unknown ``on_invalid``,
+            or on leakage when ``on_invalid='raise'``.
     """
+    _check_invalid_policy(on_invalid)
     levels = tuple(
         _bitstring_to_level(chunk)
         for chunk in _split_bitstring(bitstring, widths)
@@ -203,7 +221,11 @@ def decode_counts(
         Mapping from a tuple of levels (**digit order**, digit 0 first)
         to the aggregated number of shots. Use :func:`format_levels` to
         get a Qiskit-ordered, human-readable key.
+
+    Raises:
+        ValueError: See :func:`decode_bitstring`.
     """
+    _check_invalid_policy(on_invalid)
     decoded: Counter[Levels] = Counter()
     for bitstring, shots in counts.items():
         levels = decode_bitstring(

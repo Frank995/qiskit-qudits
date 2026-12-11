@@ -6,4 +6,4 @@ from qiskit.exceptions import QiskitError
 
 
 class QuditError(QiskitError):
-    """Base class for every error raised by :mod:`qiskit_qudits`."""
+    """Base class for errors raised by :mod:`qiskit_qudits`."""

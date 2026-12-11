@@ -13,6 +13,8 @@ a multi-qudit reference is built as
 
 from __future__ import annotations
 
+import itertools
+
 import numpy as np
 import pytest
 
@@ -23,6 +25,7 @@ from tests.helpers import (
     assert_allclose,
     basis_state,
     encoded_statevector,
+    fourier_phase_ramp,
     logical_statevector,
 )
 
@@ -35,14 +38,66 @@ STATEVECTOR_IDS = [f"d{dim}" for dim in STATEVECTOR_DIMS]
 #: Dimensions that leave invalid encoded basis states behind.
 LEAKY_DIMS = (3, 5, 7)
 
+#: ``(num_qudits, dim)`` registers of the Fourier read-out tests,
+#: covering both QFT synthesis branches.
+FOURIER_CONFIGS = ((2, 2), (3, 2), (2, 3), (2, 4), (3, 3), (2, 5))
+
+#: Ids matching :data:`FOURIER_CONFIGS`.
+FOURIER_IDS = [f"n{n}-d{d}" for n, d in FOURIER_CONFIGS]
+
 #: An angle that is not a multiple of pi, so the interference
 #: pattern it produces is genuinely non-uniform.
 GENERIC_THETA = 0.6
+
+#: ``(control_dim, target_dim)`` pairs of the two-qudit gate tests:
+#: equal dimensions on both synthesis branches, plus mixed dimensions
+#: with the larger qudit on either side.
+TWO_QUDIT_DIMS = ((2, 2), (3, 3), (4, 4), (2, 3), (3, 5), (5, 3), (4, 2))
+
+#: Ids matching :data:`TWO_QUDIT_DIMS`.
+TWO_QUDIT_IDS = [f"c{control}-t{target}" for control, target in TWO_QUDIT_DIMS]
+
+#: Dimensions of the equal-dimension two-qudit tests (SWAP, Bell-like
+#: states), covering both synthesis branches.
+PAIR_DIMS = (2, 3, 4, 5)
+
+#: Ids matching :data:`PAIR_DIMS`.
+PAIR_IDS = [f"d{dim}" for dim in PAIR_DIMS]
 
 
 def _single_qudit(dim: int) -> QuditQuantumCircuit:
     """Return a fresh, unmeasured one-qudit circuit."""
     return QuditQuantumCircuit(1, dim=dim)
+
+
+def _digits(dim: int, num_qudits: int, value: int) -> tuple[int, ...]:
+    """Split ``value`` into base-``dim`` digits, qudit 0 first."""
+    return tuple(
+        (value // dim**position) % dim for position in range(num_qudits)
+    )
+
+
+def _prepare_levels(
+    dims: tuple[int, ...],
+    levels: tuple[int, ...],
+) -> QuditQuantumCircuit:
+    """Return a measurement-free circuit in ``|levels>``.
+
+    The state is reached with repeated ``x`` gates rather than
+    ``initialize_levels``, so the circuit stays unitary.
+
+    Args:
+        dims: Dimension of each qudit, qudit 0 first.
+        levels: Level of each qudit, in the same order.
+
+    Returns:
+        The prepared circuit.
+    """
+    circuit = QuditQuantumCircuit(QuditRegister.from_dims(dims, "q"))
+    for qudit, level in enumerate(levels):
+        for _ in range(level):
+            circuit.x(qudit)
+    return circuit
 
 
 def _interference_amplitudes(
@@ -438,3 +493,249 @@ class TestSubspaceIsNeverLeft:
 
         assert logical.size == 9
         assert abs(norm - 1.0) < ATOL
+
+
+class TestFourierPhaseReadout:
+    """``qftdg`` turns a phase ramp into the basis state of its frequency.
+
+    This is the read-out step of quantum phase estimation, run end to
+    end through the public circuit API.
+    """
+
+    @pytest.mark.parametrize(
+        ("num_qudits", "dim"),
+        FOURIER_CONFIGS,
+        ids=FOURIER_IDS,
+    )
+    def test_the_prepared_ramp_has_the_expected_phases(
+        self,
+        num_qudits: int,
+        dim: int,
+    ) -> None:
+        """The H/P preparation really is ``sum_x w^(kx)|x> / sqrt(N)``."""
+        total = dim**num_qudits
+        values = np.arange(total)
+        for frequency in range(total):
+            expected = np.exp(2j * np.pi * frequency * values / total)
+            assert_allclose(
+                logical_statevector(
+                    fourier_phase_ramp(num_qudits, dim, frequency),
+                ),
+                expected / np.sqrt(total),
+                message=f"wrong ramp for frequency {frequency}",
+            )
+
+    @pytest.mark.parametrize(
+        ("num_qudits", "dim"),
+        FOURIER_CONFIGS,
+        ids=FOURIER_IDS,
+    )
+    def test_qftdg_reads_out_every_frequency(
+        self,
+        num_qudits: int,
+        dim: int,
+    ) -> None:
+        """The register lands exactly on ``|k>``, for every ``k``."""
+        dims = (dim,) * num_qudits
+        for frequency in range(dim**num_qudits):
+            circuit = fourier_phase_ramp(num_qudits, dim, frequency)
+            circuit.qftdg()
+
+            assert_allclose(
+                logical_statevector(circuit),
+                basis_state(dims, _digits(dim, num_qudits, frequency)),
+                message=f"frequency {frequency} was not read out",
+            )
+
+    @pytest.mark.parametrize(
+        ("num_qudits", "dim"),
+        FOURIER_CONFIGS,
+        ids=FOURIER_IDS,
+    )
+    def test_qft_rebuilds_the_ramp_from_the_read_out(
+        self,
+        num_qudits: int,
+        dim: int,
+    ) -> None:
+        """``qft`` after ``qftdg`` restores the original ramp."""
+        for frequency in range(dim**num_qudits):
+            ramp = fourier_phase_ramp(num_qudits, dim, frequency)
+            circuit = ramp.copy()
+            circuit.qftdg()
+            circuit.qft()
+
+            assert_allclose(
+                logical_statevector(circuit),
+                logical_statevector(ramp),
+                message=f"the ramp of frequency {frequency} was not rebuilt",
+            )
+
+
+class TestSumGates:
+    """``sumx``/``sumxdg`` shift the target by the control levels."""
+
+    @pytest.mark.parametrize("dims", TWO_QUDIT_DIMS, ids=TWO_QUDIT_IDS)
+    def test_sumx_adds_the_control_onto_the_target(
+        self,
+        dims: tuple[int, int],
+    ) -> None:
+        """|j, k> -> |j, (k + j) mod d_t> for every basis input."""
+        control_dim, target_dim = dims
+        for j, k in itertools.product(range(control_dim), range(target_dim)):
+            circuit = _prepare_levels(dims, (j, k))
+            circuit.sumx(0, 1)
+
+            assert_allclose(
+                logical_statevector(circuit),
+                basis_state(dims, (j, (k + j) % target_dim)),
+                message=f"input |{j}, {k}>",
+            )
+
+    @pytest.mark.parametrize("dims", TWO_QUDIT_DIMS, ids=TWO_QUDIT_IDS)
+    def test_sumxdg_subtracts_the_control_from_the_target(
+        self,
+        dims: tuple[int, int],
+    ) -> None:
+        """|j, k> -> |j, (k - j) mod d_t> for every basis input."""
+        control_dim, target_dim = dims
+        for j, k in itertools.product(range(control_dim), range(target_dim)):
+            circuit = _prepare_levels(dims, (j, k))
+            circuit.sumxdg(0, 1)
+
+            assert_allclose(
+                logical_statevector(circuit),
+                basis_state(dims, (j, (k - j) % target_dim)),
+                message=f"input |{j}, {k}>",
+            )
+
+    @pytest.mark.parametrize("dims", TWO_QUDIT_DIMS, ids=TWO_QUDIT_IDS)
+    def test_sumxdg_undoes_sumx_on_a_superposition(
+        self,
+        dims: tuple[int, int],
+    ) -> None:
+        """The pair returns to the flat product state it started in."""
+        control_dim, target_dim = dims
+        circuit = QuditQuantumCircuit(QuditRegister.from_dims(dims, "q"))
+        circuit.h([0, 1])
+        circuit.sumx(0, 1)
+        circuit.sumxdg(0, 1)
+
+        flat_control = np.ones(control_dim) / np.sqrt(control_dim)
+        flat_target = np.ones(target_dim) / np.sqrt(target_dim)
+        assert_allclose(
+            logical_statevector(circuit),
+            np.kron(flat_target, flat_control),
+        )
+
+    def test_two_controls_add_their_sum(self) -> None:
+        """|j0, j1, k> -> |j0, j1, (k + j0 + j1) mod d_t>."""
+        dims = (3, 2, 4)
+        for levels in itertools.product(*(range(dim) for dim in dims)):
+            j0, j1, k = levels
+            circuit = _prepare_levels(dims, levels)
+            circuit.sumx([0, 1], 2)
+
+            assert_allclose(
+                logical_statevector(circuit),
+                basis_state(dims, (j0, j1, (k + j0 + j1) % 4)),
+                message=f"input |{j0}, {j1}, {k}>",
+            )
+
+    @pytest.mark.parametrize("dim", PAIR_DIMS, ids=PAIR_IDS)
+    def test_a_flat_control_yields_a_maximally_entangled_pair(
+        self,
+        dim: int,
+    ) -> None:
+        r"""H then SUMX gives :math:`\sum_j |j, j> / \sqrt{d}`."""
+        circuit = QuditQuantumCircuit(2, dim=dim)
+        circuit.h(0)
+        circuit.sumx(0, 1)
+
+        expected = sum(
+            basis_state((dim, dim), (level, level)) for level in range(dim)
+        ) / np.sqrt(dim)
+        assert_allclose(logical_statevector(circuit), expected)
+
+
+class TestControlledPhase:
+    """``sump`` imprints a phase on the product of the two levels."""
+
+    @pytest.mark.parametrize("dims", TWO_QUDIT_DIMS, ids=TWO_QUDIT_IDS)
+    def test_sump_imprints_the_product_phase(
+        self,
+        dims: tuple[int, int],
+    ) -> None:
+        r"""Amplitude of |j, k> picks up :math:`e^{2 i j k \theta / d_t}`."""
+        control_dim, target_dim = dims
+        circuit = QuditQuantumCircuit(QuditRegister.from_dims(dims, "q"))
+        circuit.h([0, 1])
+        circuit.sump(GENERIC_THETA, 0, 1)
+
+        expected = sum(
+            np.exp(2j * j * k * GENERIC_THETA / target_dim)
+            * basis_state(dims, (j, k))
+            for j, k in itertools.product(
+                range(control_dim),
+                range(target_dim),
+            )
+        ) / np.sqrt(control_dim * target_dim)
+        assert_allclose(logical_statevector(circuit), expected)
+
+    @pytest.mark.parametrize("dims", TWO_QUDIT_DIMS, ids=TWO_QUDIT_IDS)
+    def test_sump_between_fourier_transforms_is_sumx(
+        self,
+        dims: tuple[int, int],
+    ) -> None:
+        r"""Hdg, SUMP(pi), H on the target act as SUMX.
+
+        :math:`H^\dagger \lvert k \rangle` is the Fourier mode
+        :math:`k`, SUMP(:math:`\pi`) shifts it to mode :math:`k + j`,
+        and :math:`H` reads the mode back out, the qudit analogue of
+        building ``cx`` from ``h``, ``cz`` and ``h``.
+        """
+        control_dim, target_dim = dims
+        for j, k in itertools.product(range(control_dim), range(target_dim)):
+            circuit = _prepare_levels(dims, (j, k))
+            circuit.hdg(1)
+            circuit.sump(np.pi, 0, 1)
+            circuit.h(1)
+
+            assert_allclose(
+                logical_statevector(circuit),
+                basis_state(dims, (j, (k + j) % target_dim)),
+                message=f"input |{j}, {k}>",
+            )
+
+
+class TestSwapGate:
+    """``swap`` exchanges the states of two equal-dimension qudits."""
+
+    @pytest.mark.parametrize("dim", PAIR_DIMS, ids=PAIR_IDS)
+    def test_swap_exchanges_basis_levels(self, dim: int) -> None:
+        """|j, k> -> |k, j> for every basis input."""
+        dims = (dim, dim)
+        for j, k in itertools.product(range(dim), repeat=2):
+            circuit = _prepare_levels(dims, (j, k))
+            circuit.swap(0, 1)
+
+            assert_allclose(
+                logical_statevector(circuit),
+                basis_state(dims, (k, j)),
+                message=f"input |{j}, {k}>",
+            )
+
+    @pytest.mark.parametrize("dim", PAIR_DIMS, ids=PAIR_IDS)
+    def test_swap_exchanges_superpositions(self, dim: int) -> None:
+        """A flat qudit and a basis level trade places intact."""
+        circuit = QuditQuantumCircuit(2, dim=dim)
+        circuit.h(0)
+        circuit.x(1)
+        circuit.swap(0, 1)
+
+        flat = np.ones(dim, dtype=np.complex128) / np.sqrt(dim)
+        level_one = basis_state((dim,), (1,))
+        # Qudit 0 now holds |1> and qudit 1 the flat state.
+        assert_allclose(
+            logical_statevector(circuit),
+            np.kron(flat, level_one),
+        )

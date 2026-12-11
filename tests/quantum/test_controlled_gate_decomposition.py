@@ -186,9 +186,9 @@ def test_non_power_of_two_definitions_fall_back_to_synthesis(
     definition = gate.definition
     assert definition is not None
 
-    assert (
-        len(definition.data) == 1
-    ), f"expected one synthesised block, got {_operation_names(gate)}"
+    assert len(definition.data) == 1, (
+        f"expected one synthesised block, got {_operation_names(gate)}"
+    )
     instruction = definition.data[0]
     assert instruction.operation.name == "unitary"
     assert len(instruction.qubits) == gate.num_qubits

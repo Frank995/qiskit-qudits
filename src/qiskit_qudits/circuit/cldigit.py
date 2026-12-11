@@ -11,7 +11,11 @@ from qiskit._accelerate.circuit import ClassicalRegister, Clbit
 from qiskit_qudits.circuit.exceptions import QuditCircuitError
 from qiskit_qudits.utils.consts import IntLike
 from qiskit_qudits.utils.dims import qubits_per_qudit
-from qiskit_qudits.utils.validation import validate_dim
+from qiskit_qudits.utils.validation import (
+    reraise_as,
+    validate_dim,
+    validate_integer_range,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -61,11 +65,13 @@ class ClDigit:
             index: Position inside ``register``.
 
         Raises:
-            QuditCircuitError: If the number of supplied clbits does
+            QuditCircuitError: If ``dim`` is not an integer
+                in ``[2, 16]``, if the number of supplied clbits does
                 not match :math:`\lceil \log_2 d \rceil`, or if
                 duplicate clbits are supplied.
         """
-        self._dim: int = validate_dim(dim)
+        with reraise_as(QuditCircuitError):
+            self._dim: int = validate_dim(dim)
         width = qubits_per_qudit(self._dim)
 
         if clbits is None:
@@ -163,12 +169,17 @@ class ClDigitRegister:
             name: Register name; auto-generated when ``None``.
 
         Raises:
-            QuditCircuitError: If ``name`` is an empty string.
+            QuditCircuitError: If ``size`` is not a non-negative
+                integer, ``dim`` is not an integer in ``[2, 16]``, or
+                ``name`` is an empty string.
         """
-        self._init(
-            (validate_dim(dim),) * size,
-            name,
-        )
+        with reraise_as(QuditCircuitError):
+            dims = (validate_dim(dim),) * validate_integer_range(
+                size,
+                minimum=0,
+                name="size",
+            )
+        self._init(dims, name)
 
     @classmethod
     def from_dims(
@@ -189,13 +200,14 @@ class ClDigitRegister:
         Returns:
             The new heterogeneous register.
 
+        Raises:
+            QuditCircuitError: If a dimension is not an integer
+                in ``[2, 16]``, or ``name`` is an empty string.
         """
+        with reraise_as(QuditCircuitError):
+            validated = tuple(validate_dim(dim) for dim in dims)
         register = cls.__new__(cls)
-        cls._init(
-            register,
-            tuple(validate_dim(dim) for dim in dims),
-            name,
-        )
+        cls._init(register, validated, name)
         return register
 
     def _init(self, dims: tuple[int, ...], name: str | None) -> None:
@@ -295,8 +307,7 @@ class ClDigitRegister:
     def __repr__(self) -> str:
         """Return a short, unambiguous representation."""
         return (
-            f"ClDigitRegister({self.size}, dims={self._dims}, "
-            f"'{self._name}')"
+            f"ClDigitRegister({self.size}, dims={self._dims}, '{self._name}')"
         )
 
     def __copy__(self) -> Self:

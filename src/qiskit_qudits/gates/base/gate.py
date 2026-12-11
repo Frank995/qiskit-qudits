@@ -48,6 +48,10 @@ class QuditGate(Gate, QuditGateMixin):
             dim: Dimension :math:`d` of the qudit.
             params: Gate parameters forwarded to the Qiskit base class.
             label: Optional display label.
+
+        Raises:
+            QuditCircuitError: If ``dim`` is not an integer within
+                :attr:`MIN_DIM` and :attr:`MAX_DIM`.
         """
         self._dim: int = super()._validate_dim(dim)
 

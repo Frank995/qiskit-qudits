@@ -6,8 +6,15 @@ from abc import ABC, abstractmethod
 from math import prod
 from typing import TYPE_CHECKING, Any, ClassVar
 
-from qiskit_qudits.utils.consts import MIN_QUDIT_DIM
+from qiskit_qudits.circuit.exceptions import QuditCircuitError
+from qiskit_qudits.utils.consts import (
+    MAX_QUDIT_DIM,
+    MAX_SYNTHESIS_QUBITS,
+    MIN_QUDIT_DIM,
+)
+from qiskit_qudits.utils.dims import qubits_per_qudit
 from qiskit_qudits.utils.validation import (
+    reraise_as,
     validate_float_finite,
     validate_integer_range,
     validate_vector,
@@ -36,7 +43,7 @@ class QuditGateMixin(ABC):
     """
 
     MIN_DIM: ClassVar[int] = MIN_QUDIT_DIM
-    MAX_DIM: ClassVar[int] = 16
+    MAX_DIM: ClassVar[int] = MAX_QUDIT_DIM
 
     @property
     @abstractmethod
@@ -59,16 +66,17 @@ class QuditGateMixin(ABC):
             The validated value cast to a plain ``int``.
 
         Raises:
-            TypeError: If ``dim`` is not an integer-like object.
-            ValueError: If ``dim`` is outside the range defined
-                by :attr:`MIN_DIM` and :attr:`MAX_DIM`.
+            QuditCircuitError: If ``dim`` is not an integer-like
+                object, or is outside the range defined by
+                :attr:`MIN_DIM` and :attr:`MAX_DIM`.
         """
-        return validate_integer_range(
-            dim,
-            minimum=cls.MIN_DIM,
-            maximum=cls.MAX_DIM,
-            name="dim",
-        )
+        with reraise_as(QuditCircuitError):
+            return validate_integer_range(
+                dim,
+                minimum=cls.MIN_DIM,
+                maximum=cls.MAX_DIM,
+                name="dim",
+            )
 
     @property
     def hilbert_dim(self) -> int:
@@ -180,6 +188,7 @@ class QuditMultiGateMixin(QuditGateMixin):
 
     MIN_QUDITS: ClassVar[int] = 2
     MAX_QUDITS: ClassVar[int] = 8
+    MAX_SYNTHESIS_QUBITS: ClassVar[int] = MAX_SYNTHESIS_QUBITS
 
     _dims: tuple[int, ...]
     _qubits_per_qudit: tuple[int, ...]
@@ -199,29 +208,49 @@ class QuditMultiGateMixin(QuditGateMixin):
             The validated values cast to a tuple of integers.
 
         Raises:
-            TypeError: If ``dims`` is not a vector-like object, or if
-                any element is not integer-like.
-            ValueError: If ``dims`` is empty, any element is outside
+            QuditCircuitError: If ``dims`` is not a vector-like object,
+                is empty, any element is not integer-like or is outside
                 :attr:`~QuditGateMixin.MIN_DIM` /
-                :attr:`~QuditGateMixin.MAX_DIM`, or the number of
-                qudits is greater than :attr:`MAX_QUDITS`.
+                :attr:`~QuditGateMixin.MAX_DIM`, the number of
+                qudits is greater than :attr:`MAX_QUDITS`, or a
+                dimension is not a power of two and the gate spans
+                more than :attr:`MAX_SYNTHESIS_QUBITS` qubits.
         """
         # `dtype=None` keeps the array's natural (integer) dtype so
         # each element still satisfies the integer-like check in
         # `_validate_dim` below.
-        validated_dims = validate_vector(dims, dtype=None, name="dims")
+        with reraise_as(QuditCircuitError):
+            validated_dims = validate_vector(dims, dtype=None, name="dims")
 
         if validated_dims.size == 0:
-            raise ValueError("dims must not be empty.")
+            raise QuditCircuitError("dims must not be empty.")
 
         levels: tuple[int, ...] = tuple(
             cls._validate_dim(d) for d in validated_dims
         )
         num_qudits: int = len(levels)
         if num_qudits > cls.MAX_QUDITS:
-            raise ValueError(
+            raise QuditCircuitError(
                 f"Number of qudits must be at most "
                 f"{cls.MAX_QUDITS}, got {num_qudits}.",
+            )
+
+        # Power-of-two registers decompose into structured cascades;
+        # anything else falls back to synthesising the dense unitary,
+        # which is only practical for a few qubits. Fail here rather
+        # than at transpile time.
+        widths = [qubits_per_qudit(level) for level in levels]
+        num_qubits = sum(widths)
+        fills_hilbert_space = all(
+            level == 1 << width
+            for level, width in zip(levels, widths, strict=True)
+        )
+        if not fills_hilbert_space and num_qubits > cls.MAX_SYNTHESIS_QUBITS:
+            raise QuditCircuitError(
+                f"dims {levels} span {num_qubits} qubits, but a gate with "
+                "a non-power-of-two dimension is synthesised from its "
+                f"dense unitary, which is limited to "
+                f"{cls.MAX_SYNTHESIS_QUBITS} qubits.",
             )
         return levels
 
@@ -317,13 +346,14 @@ class QuditPhaseGateMixin(ABC):
             The validated value cast to a plain ``float``.
 
         Raises:
-            TypeError: If ``theta`` is not a real-number-like object.
-            ValueError: If ``theta`` is not finite (``nan``/``inf``).
+            QuditCircuitError: If ``theta`` is not a real-number-like
+                object, or is not finite (``nan``/``inf``).
         """
-        return validate_float_finite(
-            theta,
-            name="theta",
-        )
+        with reraise_as(QuditCircuitError):
+            return validate_float_finite(
+                theta,
+                name="theta",
+            )
 
     @property
     @abstractmethod

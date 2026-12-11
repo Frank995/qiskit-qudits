@@ -603,7 +603,7 @@ class TestDecoding:
         """``on_invalid='raise'`` reports the offending digit."""
         circuit = QuditQuantumCircuit(ClDigitRegister(1, 3, "out"))
 
-        with pytest.raises(ValueError, match="outside the 3-level"):
+        with pytest.raises(QuditCircuitError, match="outside the 3-level"):
             circuit.decode_counts({"11": 4}, on_invalid="raise")
 
     def test_a_dropped_shot_decodes_to_none(self) -> None:

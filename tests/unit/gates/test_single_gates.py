@@ -16,6 +16,7 @@ from typing import Any
 import pytest
 
 from qiskit_qudits import gates
+from qiskit_qudits.circuit.exceptions import QuditCircuitError
 from qiskit_qudits.gates import (
     QuditHdgGate,
     QuditHGate,
@@ -151,12 +152,15 @@ class TestConstruction:
         gate_cls: type[QuditGate],
     ) -> None:
         """Validation is inherited by every subclass' ``__init__``."""
-        with pytest.raises(ValueError, match=r"dim must be in \[2, 16\]"):
+        with pytest.raises(
+            QuditCircuitError,
+            match=r"dim must be in \[2, 16\]",
+        ):
             make_gate(gate_cls, 1)
 
     def test_non_integer_dimension_is_rejected(self) -> None:
         """Spot-check that the type guard survives the subclassing."""
-        with pytest.raises(TypeError, match="dim must be an integer"):
+        with pytest.raises(QuditCircuitError, match="dim must be an integer"):
             QuditXGate(3.0)
 
     @pytest.mark.parametrize("label", [None, "custom-label"])
@@ -267,8 +271,7 @@ class TestInverse:
         """``annotated=True`` is rejected, naming the gate class."""
         gate = make_gate(gate_cls, 3)
         expected = (
-            "annotated inverse is not yet supported for "
-            f"{gate_cls.__name__}"
+            f"annotated inverse is not yet supported for {gate_cls.__name__}"
         )
         with pytest.raises(NotImplementedError, match=expected):
             gate.inverse(annotated=True)

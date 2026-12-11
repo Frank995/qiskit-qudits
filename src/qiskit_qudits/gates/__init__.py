@@ -1,5 +1,5 @@
 from .controlled import QuditSUMPGate, QuditSUMXdgGate, QuditSUMXGate
-from .multi import QuditQFTGate, QuditSWAPGate
+from .multi import QuditQFTdgGate, QuditQFTGate, QuditSWAPGate
 from .single import (
     QuditHdgGate,
     QuditHGate,
@@ -25,6 +25,7 @@ __all__ = [
     "QuditNOTGate",
     "QuditPGate",
     "QuditQFTGate",
+    "QuditQFTdgGate",
     "QuditSGate",
     "QuditSUMPGate",
     "QuditSUMXGate",

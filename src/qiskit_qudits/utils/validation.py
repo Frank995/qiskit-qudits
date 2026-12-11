@@ -2,20 +2,46 @@
 
 These always raise plain ``TypeError``/``ValueError``, mirroring what
 ``int()`` would do. Call sites needing a library-specific exception
-(e.g. ``QuditCircuitError``) should catch and translate locally -
-that keeps the translation explicit instead of smuggling an exception
-class through a low-level helper.
+(e.g. ``QuditCircuitError``) translate them explicitly with
+:func:`reraise_as`, so the low-level helpers stay unaware of it.
 """
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from math import isfinite
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from qiskit_qudits.utils.consts import MIN_QUDIT_DIM
+from qiskit_qudits.utils.consts import MAX_QUDIT_DIM, MIN_QUDIT_DIM
 from qiskit_qudits.utils.typeguards import is_integral, is_real, is_vector
+
+if TYPE_CHECKING:
+    from collections.abc import Generator
+
+
+@contextmanager
+def reraise_as(error: type[Exception]) -> Generator[None, None, None]:
+    """Re-raise ``TypeError``/``ValueError`` in the block as ``error``.
+
+    Wrap only calls to validation helpers, so that genuine programming
+    errors are not disguised as user-input errors.
+
+    Args:
+        error: The exception class to raise instead.
+
+    Yields:
+        Nothing; the wrapped block runs unchanged.
+
+    Raises:
+        Exception: An instance of ``error``, chained to the original
+            exception.
+    """
+    try:
+        yield
+    except (TypeError, ValueError) as exc:
+        raise error(str(exc)) from exc
 
 
 def validate_integer_range(
@@ -74,12 +100,18 @@ def validate_float_finite(
 
     Raises:
         TypeError: If ``value`` is not float-like.
-        ValueError: If ``value`` is not finite.
+        ValueError: If ``value`` is not finite, including integers too
+            large to be represented as a float.
     """
     if not is_real(value):
         raise TypeError(f"{name} must be a float, got {type(value).__name__}.")
 
-    coerced = float(value)
+    try:
+        coerced = float(value)
+    except OverflowError as exc:
+        raise ValueError(
+            f"{name} must be finite, got an integer too large for a float.",
+        ) from exc
     if not isfinite(coerced):
         raise ValueError(f"{name} must be finite, got {coerced}.")
     return coerced
@@ -121,12 +153,22 @@ def validate_vector(
 
 
 def validate_dim(value: Any) -> int:  # noqa: ANN401
-    """Validate that ``value`` is a valid qudit dimension.
+    """Validate that ``value`` is a supported qudit dimension.
 
     Args:
         value: Candidate qudit dimension.
 
     Returns:
         ``value`` coerced to a plain ``int``.
+
+    Raises:
+        TypeError: If ``value`` is not integer-like.
+        ValueError: If ``value`` is outside
+            ``[MIN_QUDIT_DIM, MAX_QUDIT_DIM]``.
     """
-    return validate_integer_range(value, minimum=MIN_QUDIT_DIM, name="dim")
+    return validate_integer_range(
+        value,
+        minimum=MIN_QUDIT_DIM,
+        maximum=MAX_QUDIT_DIM,
+        name="dim",
+    )

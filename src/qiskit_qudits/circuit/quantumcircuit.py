@@ -5,6 +5,7 @@ from __future__ import annotations
 import itertools
 from collections import OrderedDict
 from collections.abc import Sequence
+from contextlib import contextmanager
 from typing import (
     TYPE_CHECKING,
     Any,
@@ -29,6 +30,7 @@ from qiskit.circuit import (
     Qubit,
     Reset,
 )
+from qiskit.circuit.exceptions import CircuitError
 
 from qiskit_qudits.circuit.cldigit import ClDigit, ClDigitRegister
 from qiskit_qudits.circuit.directives import (
@@ -49,6 +51,7 @@ from qiskit_qudits.gates import (
     QuditKGate,
     QuditNOTGate,
     QuditPGate,
+    QuditQFTdgGate,
     QuditQFTGate,
     QuditSdgGate,
     QuditSGate,
@@ -70,10 +73,14 @@ from qiskit_qudits.utils.encoding import (
     project_state,
 )
 from qiskit_qudits.utils.typeguards import is_integral, is_vector
-from qiskit_qudits.utils.validation import validate_dim, validate_float_finite
+from qiskit_qudits.utils.validation import (
+    reraise_as,
+    validate_dim,
+    validate_float_finite,
+)
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator, Mapping
+    from collections.abc import Callable, Generator, Iterator, Mapping
 
     from qiskit.circuit.parametertable import ParameterView
 
@@ -82,6 +89,7 @@ if TYPE_CHECKING:
     from qiskit_qudits.circuit.qudit import QuditSpecifier
     from qiskit_qudits.gates.base.controlledgate import QuditControlledGate
     from qiskit_qudits.gates.base.gate import QuditGate
+    from qiskit_qudits.gates.base.multigate import QuditMultiGate
     from qiskit_qudits.utils.consts import FloatLike, IntLike, VectorLike
     from qiskit_qudits.utils.encoding import InvalidPolicy, Levels
 
@@ -97,7 +105,9 @@ QuditCircuitRegister: TypeAlias = QuditRegister | ClDigitRegister
 
 #: Level specification accepted by
 #: :meth:`QuditQuantumCircuit.initialize_levels`.
-LevelsSpecifier: TypeAlias = "IntLike | str | Sequence[IntLike]"
+LevelsSpecifier: TypeAlias = (
+    "IntLike | str | Sequence[IntLike] | np.typing.NDArray[np.integer[Any]]"
+)
 
 
 class _QuditGateFactory(Protocol):
@@ -153,6 +163,23 @@ class _QuditControlledPhaseGateFactory(Protocol):
         label: str | None = None,
     ) -> QuditControlledGate:
         """Instantiate the gate for the given qudit dimensions."""
+        ...
+
+
+class _QuditFourierGateFactory(Protocol):
+    """Constructor shape of a register-wide Fourier transform gate."""
+
+    gate_name: str
+    MIN_QUDITS: int
+
+    def __call__(
+        self,
+        num_qudits: IntLike,
+        dim: IntLike,
+        *,
+        label: str | None = None,
+    ) -> QuditMultiGate:
+        """Instantiate the gate over ``num_qudits`` equal qudits."""
         ...
 
 
@@ -259,7 +286,9 @@ class QuditQuantumCircuit:
                 circuit so that it survives transpilation.
 
         Raises:
-            QuditCircuitError: If `name` is an empty string.
+            QuditCircuitError: If ``name`` is an empty string, ``dim``
+                is invalid or missing for the integer form, a size is
+                negative, or ``global_phase`` is not a finite number.
 
         Examples:
             .. code-block:: python
@@ -287,19 +316,20 @@ class QuditQuantumCircuit:
         self._register_names: set[str] = set()
         self._data: list[QuditCircuitInstruction] = []
 
+        with reraise_as(QuditCircuitError):
+            phase = validate_float_finite(global_phase, name="global_phase")
+            validated_dim = None if dim is None else validate_dim(dim)
+
         # The encoded circuit; its name, metadata and global phase
         # mirror ours.
         self._circuit: QuantumCircuit = QuantumCircuit(
             name=self._name,
-            global_phase=validate_float_finite(global_phase),
+            global_phase=phase,
             metadata={} if metadata is None else metadata,
         )
 
         self.add_register(
-            *self._resolve_constructor_args(
-                regs,
-                validate_dim(dim) if dim else None,
-            ),
+            *self._resolve_constructor_args(regs, validated_dim),
         )
 
     @staticmethod
@@ -339,6 +369,11 @@ class QuditQuantumCircuit:
                     "QuditQuantumCircuit arguments must be either registers "
                     f"or integers, got "
                     f"{[type(item).__name__ for item in regs]}.",
+                )
+            if reg < 0:
+                raise QuditCircuitError(
+                    "QuditQuantumCircuit sizes must be non-negative, "
+                    f"got {int(reg)}.",
                 )
             sizes.append(int(reg))
         if dim is None:
@@ -397,8 +432,14 @@ class QuditQuantumCircuit:
 
     @global_phase.setter
     def global_phase(self, value: FloatLike) -> None:
-        """Set the global phase in radians."""
-        self._circuit.global_phase = validate_float_finite(value)
+        """Set the global phase in radians.
+
+        Raises:
+            QuditCircuitError: If ``value`` is not a finite number.
+        """
+        with reraise_as(QuditCircuitError):
+            phase = validate_float_finite(value, name="global_phase")
+        self._circuit.global_phase = phase
 
     # ---------------------------------------------------------------- #
     # Data objects
@@ -548,42 +589,86 @@ class QuditQuantumCircuit:
 
         Raises:
             QuditCircuitError: On an unsupported type, a duplicate
-                register, or a name clash.
+                register, a name clash, or a register some of whose
+                qudits/cldigits, or their encoding bits, are already in
+                the circuit. Every
+                register is checked first, so nothing is added when an
+                error is raised.
         """
+        pending: set[str] = set()
         for register in regs:
-            if register.name in self._register_names:
-                raise QuditCircuitError(
-                    f"register name '{register.name}' already exists in "
-                    "this circuit.",
-                )
+            self._check_new_register(register, pending)
+            pending.add(register.name)
 
+        for register in regs:
             if isinstance(register, QuditRegister):
-                if any(existing is register for existing in self._qdregs):
-                    raise QuditCircuitError(
-                        f"register '{register.name}' is already in this "
-                        "circuit.",
-                    )
                 self._circuit.add_register(register.qreg)
                 self._qdregs.append(register)
                 self._register_qudits(register.qudits)
-            elif isinstance(  # pyright: ignore[reportUnnecessaryIsInstance]
-                register,
-                ClDigitRegister,
-            ):
-                if any(existing is register for existing in self._cbregs):
-                    raise QuditCircuitError(
-                        f"register '{register.name}' is already in this "
-                        "circuit.",
-                    )
+            else:
                 self._circuit.add_register(register.creg)
                 self._cbregs.append(register)
                 self._register_cldigits(register.cldigits)
-            else:
-                raise QuditCircuitError(
-                    "expected a QuditRegister or a ClDigitRegister, got "
-                    f"{type(register).__name__}.",
-                )
             self._register_names.add(register.name)
+
+    def _check_new_register(
+        self,
+        register: QuditCircuitRegister,
+        pending: set[str],
+    ) -> None:
+        """Check that ``register`` can be added to the circuit.
+
+        Args:
+            register: The register about to be added.
+            pending: Names of the registers added by the same call.
+
+        Raises:
+            QuditCircuitError: See :meth:`add_register`.
+        """
+        if not isinstance(  # pyright: ignore[reportUnnecessaryIsInstance]
+            register,
+            (QuditRegister, ClDigitRegister),
+        ):
+            raise QuditCircuitError(
+                "expected a QuditRegister or a ClDigitRegister, got "
+                f"{type(register).__name__}.",
+            )
+        if register.name in self._register_names or register.name in pending:
+            raise QuditCircuitError(
+                f"register name '{register.name}' already exists in "
+                "this circuit.",
+            )
+        if isinstance(register, QuditRegister):
+            present = [
+                qudit
+                for qudit in register.qudits
+                if qudit in self._qudit_indices
+            ]
+        else:
+            present = [
+                cldigit
+                for cldigit in register.cldigits
+                if cldigit in self._cldigit_indices
+            ]
+        if present:
+            raise QuditCircuitError(
+                f"{present[0]!r} of register '{register.name}' is already "
+                "in this circuit.",
+            )
+        # Distinct qudits/cldigits may still alias bits that loose ones
+        # already brought into the encoded circuit, which Qiskit's own
+        # ``add_register`` would silently accept.
+        if isinstance(register, QuditRegister):
+            existing: set[Qubit | Clbit] = set(self._circuit.qubits)
+            bits: list[Qubit | Clbit] = list(register.qreg)
+        else:
+            existing = set(self._circuit.clbits)
+            bits = list(register.creg)
+        if any(bit in existing for bit in bits):
+            raise QuditCircuitError(
+                f"register '{register.name}' shares encoding bits with "
+                "qudits/cldigits already in this circuit.",
+            )
 
     def add_qudits(self, qudits: Sequence[Qudit]) -> None:
         r"""Add loose (registerless) qudits.
@@ -594,8 +679,18 @@ class QuditQuantumCircuit:
                 :class:`~qiskit.circuit.Qubit`\ s.
 
         Raises:
-            QuditCircuitError: If a qudit is already present.
+            QuditCircuitError: If an element is not a :class:`.Qudit`,
+                a qudit is repeated or already present, or two qudits
+                share encoding qubits. Nothing is added when an error
+                is raised.
+
+        Note:
+            A qudit belonging to a :class:`.QuditRegister` that is not
+            in this circuit is added as a loose qudit, exactly like a
+            register-owned :class:`~qiskit.circuit.Qubit` passed to
+            :meth:`~qiskit.circuit.QuantumCircuit.add_bits`.
         """
+        new: list[Qudit] = []
         for qudit in qudits:
             if not isinstance(  # pyright: ignore[reportUnnecessaryIsInstance]
                 qudit,
@@ -604,8 +699,15 @@ class QuditQuantumCircuit:
                 raise QuditCircuitError(
                     f"expected a Qudit, got {type(qudit).__name__}.",
                 )
-            self._circuit.add_bits(qudit.qubits)
-        self._register_qudits(qudits)
+            if qudit in self._qudit_indices or qudit in new:
+                raise QuditCircuitError(
+                    f"{qudit!r} is already in this circuit.",
+                )
+            new.append(qudit)
+        self._add_encoding_bits(
+            [qubit for qudit in new for qubit in qudit.qubits],
+        )
+        self._register_qudits(new)
 
     def add_cldigits(self, cldigits: Sequence[ClDigit]) -> None:
         """Add loose (registerless) cldigits.
@@ -615,8 +717,12 @@ class QuditQuantumCircuit:
                 encoded circuit as loose clbits.
 
         Raises:
-            QuditCircuitError: If a cldigit is already present.
+            QuditCircuitError: If an element is not a :class:`.ClDigit`,
+                a cldigit is repeated or already present, or two
+                cldigits share clbits. Nothing is added when an error is
+                raised.
         """
+        new: list[ClDigit] = []
         for cldigit in cldigits:
             if not isinstance(  # pyright: ignore[reportUnnecessaryIsInstance]
                 cldigit,
@@ -625,8 +731,38 @@ class QuditQuantumCircuit:
                 raise QuditCircuitError(
                     f"expected a ClDigit, got {type(cldigit).__name__}.",
                 )
-            self._circuit.add_bits(cldigit.clbits)
-        self._register_cldigits(cldigits)
+            if cldigit in self._cldigit_indices or cldigit in new:
+                raise QuditCircuitError(
+                    f"{cldigit!r} is already in this circuit.",
+                )
+            new.append(cldigit)
+        self._add_encoding_bits(
+            [clbit for cldigit in new for clbit in cldigit.clbits],
+        )
+        self._register_cldigits(new)
+
+    def _add_encoding_bits(self, bits: Sequence[Qubit | Clbit]) -> None:
+        """Add loose bits to the encoded circuit, all or nothing.
+
+        Args:
+            bits: The qubits or clbits to add.
+
+        Raises:
+            QuditCircuitError: If ``bits`` repeats a bit or contains a
+                bit already in the encoded circuit.
+        """
+        if len(set(bits)) != len(bits):
+            raise QuditCircuitError(
+                "the given qudits/cldigits share encoding bits.",
+            )
+        # Qiskit checks for bits already in the circuit before adding
+        # any, so this call is atomic once repeats are excluded.
+        try:
+            self._circuit.add_bits(bits)
+        except CircuitError as exc:
+            raise QuditCircuitError(
+                "the given qudits/cldigits are already in this circuit.",
+            ) from exc
 
     def _register_qudits(self, qudits: Sequence[Qudit]) -> None:
         """Record ``qudits`` in the circuit's index tables.
@@ -810,7 +946,7 @@ class QuditQuantumCircuit:
             raise QuditCircuitError(
                 "strings are not valid cldigit specifiers.",
             )
-        if isinstance(specifier, Sequence):
+        if isinstance(specifier, Sequence) or is_vector(specifier):
             resolved: list[ClDigit] = []
             for item in specifier:
                 if isinstance(item, ClDigit) or is_integral(item):
@@ -901,18 +1037,38 @@ class QuditQuantumCircuit:
         if copy and operation.params:
             operation = operation.copy()
 
-        # Mutate the encoded circuit first: if the expansion fails,
-        # nothing is recorded in `_data` and the two views stay
-        # consistent.
-        self._apply_operation(operation, qudit_targets, cldigit_targets)
-
-        instruction = QuditCircuitInstruction(
-            operation,
-            qudit_targets,
-            cldigit_targets,
-        )
-        self._data.append(instruction)
+        # A directive may emit several primitive operations; if any
+        # of them fails, roll the encoded circuit back so that it and
+        # `_data` stay consistent.
+        with self._rollback_on_error():
+            self._apply_operation(operation, qudit_targets, cldigit_targets)
+            instruction = QuditCircuitInstruction(
+                operation,
+                qudit_targets,
+                cldigit_targets,
+            )
+            self._data.append(instruction)
         return instruction
+
+    @contextmanager
+    def _rollback_on_error(self) -> Generator[None, None, None]:
+        """Undo every instruction appended in the block if it raises.
+
+        The gate helpers broadcast over several targets and
+        :meth:`compose` replays many instructions; without this, a
+        failure half-way would leave the earlier instructions behind.
+
+        Yields:
+            Nothing; the block runs unchanged.
+        """
+        num_instructions = len(self._data)
+        num_operations = len(self._circuit.data)
+        try:
+            yield
+        except BaseException:
+            del self._data[num_instructions:]
+            del self._circuit.data[num_operations:]
+            raise
 
     def _validate_operands(
         self,
@@ -1049,14 +1205,15 @@ class QuditQuantumCircuit:
         Returns:
             One instruction per target qudit.
         """
-        return tuple(
-            self.append(
-                factory(qudit.dim, label=label),
-                (qudit,),
-                copy=False,
+        with self._rollback_on_error():
+            return tuple(
+                self.append(
+                    factory(qudit.dim, label=label),
+                    (qudit,),
+                    copy=False,
+                )
+                for qudit in self._qudit_argument_conversion(target)
             )
-            for qudit in self._qudit_argument_conversion(target)
-        )
 
     def _append_qudit_phase_gate(
         self,
@@ -1076,14 +1233,15 @@ class QuditQuantumCircuit:
         Returns:
             One instruction per target qudit.
         """
-        return tuple(
-            self.append(
-                factory(qudit.dim, float(theta), label=label),
-                (qudit,),
-                copy=False,
+        with self._rollback_on_error():
+            return tuple(
+                self.append(
+                    factory(qudit.dim, theta, label=label),
+                    (qudit,),
+                    copy=False,
+                )
+                for qudit in self._qudit_argument_conversion(target)
             )
-            for qudit in self._qudit_argument_conversion(target)
-        )
 
     def i(
         self,
@@ -1248,7 +1406,7 @@ class QuditQuantumCircuit:
         *,
         label: str | None = None,
     ) -> QuditInstructionSet:
-        r"""Apply the inversequdit clock gate :math:`Z_d`.
+        r"""Apply the inverse qudit clock gate :math:`Z_d^\dagger`.
 
         Args:
             qudit: The qudit(s) to apply the gate to.
@@ -1316,7 +1474,7 @@ class QuditQuantumCircuit:
         *,
         label: str | None = None,
     ) -> QuditInstructionSet:
-        """Apply the qudit T gate.
+        """Apply the inverse qudit T gate.
 
         Args:
             qudit: The qudit(s) to apply the gate to.
@@ -1349,6 +1507,10 @@ class QuditQuantumCircuit:
 
         Returns:
             A handle to the instructions created.
+
+        Raises:
+            QuditCircuitError: If ``theta`` is not a finite real
+                number.
         """
         return self._append_qudit_phase_gate(
             QuditPGate,
@@ -1418,14 +1580,15 @@ class QuditQuantumCircuit:
         """
         controls, targets = self._resolve_control_targets(control, target)
         control_dims = [qudit.dim for qudit in controls]
-        return tuple(
-            self.append(
-                factory(qudit.dim, control_dims, label=label),
-                (*controls, qudit),
-                copy=False,
+        with self._rollback_on_error():
+            return tuple(
+                self.append(
+                    factory(qudit.dim, control_dims, label=label),
+                    (*controls, qudit),
+                    copy=False,
+                )
+                for qudit in targets
             )
-            for qudit in targets
-        )
 
     def _append_controlled_qudit_phase_gate(
         self,
@@ -1449,19 +1612,15 @@ class QuditQuantumCircuit:
         """
         controls, targets = self._resolve_control_targets(control, target)
         control_dims = [qudit.dim for qudit in controls]
-        return tuple(
-            self.append(
-                factory(
-                    qudit.dim,
-                    control_dims,
-                    float(theta),
-                    label=label,
-                ),
-                (*controls, qudit),
-                copy=False,
+        with self._rollback_on_error():
+            return tuple(
+                self.append(
+                    factory(qudit.dim, control_dims, theta, label=label),
+                    (*controls, qudit),
+                    copy=False,
+                )
+                for qudit in targets
             )
-            for qudit in targets
-        )
 
     def sumx(
         self,
@@ -1555,6 +1714,10 @@ class QuditQuantumCircuit:
 
         Returns:
             A handle to the instructions created.
+
+        Raises:
+            QuditCircuitError: If ``theta`` is not a finite real
+                number, or on invalid operands.
         """
         return self._append_controlled_qudit_phase_gate(
             QuditSUMPGate,
@@ -1631,19 +1794,67 @@ class QuditQuantumCircuit:
                 "swap needs one qudit per qudit, got "
                 f"{len(first)} and {len(second)} qudit(s).",
             )
-        return tuple(
-            self.append(
-                QuditSWAPGate(
-                    self._common_dim(
-                        (left, right),
-                        QuditSWAPGate.gate_name,
+        with self._rollback_on_error():
+            return tuple(
+                self.append(
+                    QuditSWAPGate(
+                        self._common_dim(
+                            (left, right),
+                            QuditSWAPGate.gate_name,
+                        ),
+                        label=label,
                     ),
-                    label=label,
-                ),
-                (left, right),
-                copy=False,
+                    (left, right),
+                    copy=False,
+                )
+                for left, right in zip(first, second, strict=True)
             )
-            for left, right in zip(first, second, strict=True)
+
+    def _append_fourier_gate(
+        self,
+        factory: _QuditFourierGateFactory,
+        qudits: QuditSpecifier | None,
+        label: str | None,
+    ) -> QuditCircuitInstruction:
+        """Append a Fourier transform gate over a qudit register.
+
+        Args:
+            factory: The gate class, :class:`.QuditQFTGate` or
+                :class:`.QuditQFTdgGate`.
+            qudits: The target qudit(s), in transform order. ``None``
+                targets every qudit of the circuit, in order.
+            label: Optional display label.
+
+        Returns:
+            The recorded instruction.
+
+        Raises:
+            QuditCircuitError: If fewer than ``factory.MIN_QUDITS``
+                qudits are targeted, a target is repeated, or the
+                targets do not all share the same dimension.
+        """
+        targets = tuple(
+            (
+                self._qudits
+                if qudits is None
+                else self._qudit_argument_conversion(qudits)
+            ),
+        )
+        if len(targets) < factory.MIN_QUDITS:
+            raise QuditCircuitError(
+                f"'{factory.gate_name}' needs at least "
+                f"{factory.MIN_QUDITS} qudits, got {len(targets)}.",
+            )
+        self._check_duplicates(targets, "qudit")
+
+        return self.append(
+            factory(
+                len(targets),
+                self._common_dim(targets, factory.gate_name),
+                label=label,
+            ),
+            targets,
+            copy=False,
         )
 
     def qft(
@@ -1687,29 +1898,46 @@ class QuditQuantumCircuit:
                 qc.qft()                 # over the whole register
                 qc.qft([0, 1])           # over a sub-register
         """
-        targets = tuple(
-            (
-                self._qudits
-                if qudits is None
-                else self._qudit_argument_conversion(qudits)
-            ),
-        )
-        if len(targets) < QuditQFTGate.MIN_QUDITS:
-            raise QuditCircuitError(
-                f"qft needs at least {QuditQFTGate.MIN_QUDITS} qudits, "
-                f"got {len(targets)}.",
-            )
-        self._check_duplicates(targets, "qudit")
+        return self._append_fourier_gate(QuditQFTGate, qudits, label)
 
-        return self.append(
-            QuditQFTGate(
-                len(targets),
-                self._common_dim(targets, QuditQFTGate.gate_name),
-                label=label,
-            ),
-            targets,
-            copy=False,
-        )
+    def qftdg(
+        self,
+        qudits: QuditSpecifier | None = None,
+        *,
+        label: str | None = None,
+    ) -> QuditCircuitInstruction:
+        r"""Apply the inverse quantum Fourier transform.
+
+        The adjoint of :meth:`qft`, with the same target-order
+        convention (the first target holds the least-significant
+        digit):
+
+        .. math::
+
+            QFT^\dagger \lvert y \rangle = \frac{1}{\sqrt{d^n}}
+                \sum_{x=0}^{d^n - 1} \omega^{-xy} \lvert x \rangle,
+                \quad \omega = e^{i 2\pi / d^n}
+
+        Args:
+            qudits: The target qudit(s), in transform order. Defaults
+                to every qudit of the circuit, in order.
+            label: Optional display label.
+
+        Returns:
+            The recorded instruction.
+
+        Raises:
+            QuditCircuitError: If fewer than two qudits are targeted
+                or they do not all share the same dimension.
+
+        Examples:
+            .. code-block:: python
+
+                qc = QuditQuantumCircuit(3, dim=4)
+                qc.qft()
+                qc.qftdg()               # undoes the transform
+        """
+        return self._append_fourier_gate(QuditQFTdgGate, qudits, label)
 
     # ---------------------------------------------------------------- #
     # Directives
@@ -1754,10 +1982,11 @@ class QuditQuantumCircuit:
         Returns:
             One instruction per reset qudit.
         """
-        return tuple(
-            self.append(QuditReset([target.dim]), (target,), copy=False)
-            for target in self._qudit_argument_conversion(qudit)
-        )
+        with self._rollback_on_error():
+            return tuple(
+                self.append(QuditReset([target.dim]), (target,), copy=False)
+                for target in self._qudit_argument_conversion(qudit)
+            )
 
     def measure(
         self,
@@ -1783,7 +2012,8 @@ class QuditQuantumCircuit:
 
         Raises:
             QuditCircuitError: If the operand counts differ or a
-                cldigit is too narrow for its qudit.
+                cldigit is sized for a different dimension than its
+                qudit.
 
         Examples:
             .. code-block:: python
@@ -1798,19 +2028,20 @@ class QuditQuantumCircuit:
                 f"{len(qudit_targets)} qudit(s) and "
                 f"{len(cldigit_targets)} cldigit(s).",
             )
-        return tuple(
-            self.append(
-                QuditMeasure([qudit_target.dim]),
-                (qudit_target,),
-                (cldigit_target,),
-                copy=False,
+        with self._rollback_on_error():
+            return tuple(
+                self.append(
+                    QuditMeasure([qudit_target.dim]),
+                    (qudit_target,),
+                    (cldigit_target,),
+                    copy=False,
+                )
+                for qudit_target, cldigit_target in zip(
+                    qudit_targets,
+                    cldigit_targets,
+                    strict=True,
+                )
             )
-            for qudit_target, cldigit_target in zip(
-                qudit_targets,
-                cldigit_targets,
-                strict=True,
-            )
-        )
 
     def measure_all(
         self,
@@ -1895,8 +2126,9 @@ class QuditQuantumCircuit:
                   (lowest-index) target. Tokens are parsed with
                   ``int(token, 0)``, so ``'0b101'`` and ``'0x1f'``
                   work too;
-                * a ``Sequence[int]`` - one level per target qudit, in
-                  **target order** (not reversed).
+                * a ``Sequence[int]`` or 1-D integer array - one level
+                  per target qudit, in **target order** (not
+                  reversed).
 
             qudits: The target qudit(s). Defaults to every qudit of
                 the circuit, in order.
@@ -1932,7 +2164,8 @@ class QuditQuantumCircuit:
 
         values: tuple[int, ...]
         if isinstance(levels, str):
-            values = parse_level_tokens(levels, len(targets))
+            with reraise_as(QuditCircuitError):
+                values = parse_level_tokens(levels, len(targets))
         elif is_integral(levels):
             if len(targets) != 1:
                 raise QuditCircuitError(
@@ -1942,7 +2175,7 @@ class QuditQuantumCircuit:
                     "levels instead.",
                 )
             values = (int(levels),)
-        elif isinstance(levels, Sequence):
+        elif isinstance(levels, Sequence) or is_vector(levels):
             collected: list[int] = []
             for level in levels:
                 if not is_integral(level):
@@ -2027,14 +2260,16 @@ class QuditQuantumCircuit:
             raise QuditCircuitError("initialize needs at least one qudit.")
 
         dims = tuple(qudit.dim for qudit in targets)
-        vector = np.asarray(state, dtype=np.complex128).ravel()
+        with reraise_as(QuditCircuitError):
+            vector = np.asarray(state, dtype=np.complex128).ravel()
 
         logical_dim = int(np.prod(dims))
         encoded_dim = 1 << sum(qudit.num_qubits for qudit in targets)
         if vector.size == encoded_dim and logical_dim != encoded_dim:
             # An already-encoded vector: projecting it also verifies
             # that it carries no amplitude on invalid basis states.
-            vector = project_state(dims, vector)
+            with reraise_as(QuditCircuitError):
+                vector = project_state(dims, vector)
         elif vector.size != logical_dim:
             raise QuditCircuitError(
                 f"expected {logical_dim} (logical) or {encoded_dim} "
@@ -2094,24 +2329,33 @@ class QuditQuantumCircuit:
         seen_qdregs: set[int] = set()
         for qudit in self._qudits:
             qdreg = qudit.register
-            if qdreg is None:
+            if qdreg is None or not self.has_register(qdreg):
+                # Loose here, even if it belongs to a foreign register.
                 qubit_wire = Qubit()
                 ideal.add_bits([qubit_wire])
                 qubit_of[qudit] = qubit_wire
             elif id(qdreg) not in seen_qdregs:
-                # Register-owned qudits are always added contiguously,
-                # so the first member met is index 0 of that register.
+                # A register of this circuit is always added whole and
+                # contiguously, so the first member met is index 0.
                 seen_qdregs.add(id(qdreg))
                 qreg = QuantumRegister(qdreg.size, qdreg.name)
                 ideal.add_register(qreg)
                 for index, member in enumerate(qdreg):
                     qubit_of[member] = qreg[index]
+        # Empty registers own no qudit, so the loop never met them.
+        ideal.add_register(
+            *(
+                QuantumRegister(0, qdreg.name)
+                for qdreg in self._qdregs
+                if qdreg.size == 0
+            ),
+        )
 
         clbit_of: dict[ClDigit, Clbit] = {}
         seen_cbregs: set[int] = set()
         for cldigit in self._cldigits:
             cbreg = cldigit.register
-            if cbreg is None:
+            if cbreg is None or not self.has_register(cbreg):
                 clbit_wire = Clbit()
                 ideal.add_bits([clbit_wire])
                 clbit_of[cldigit] = clbit_wire
@@ -2121,6 +2365,13 @@ class QuditQuantumCircuit:
                 ideal.add_register(creg)
                 for index, cldigit_member in enumerate(cbreg):
                     clbit_of[cldigit_member] = creg[index]
+        ideal.add_register(
+            *(
+                ClassicalRegister(0, cbreg.name)
+                for cbreg in self._cbregs
+                if cbreg.size == 0
+            ),
+        )
 
         for instruction in self._data:
             qargs = [qubit_of[qudit] for qudit in instruction.qudits]
@@ -2294,7 +2545,11 @@ class QuditQuantumCircuit:
         """Compare dimensions and the encoded circuits."""
         if not isinstance(other, QuditQuantumCircuit):
             return NotImplemented
-        return self.dims == other.dims and self._circuit == other._circuit
+        return (
+            self.dims == other.dims
+            and self.cldigit_dims == other.cldigit_dims
+            and self._circuit == other._circuit
+        )
 
     # Mutable, exactly like `QuantumCircuit`, hence unhashable.
     __hash__ = None  # type: ignore[assignment]
@@ -2323,20 +2578,23 @@ class QuditQuantumCircuit:
         added: set[int] = set()
         for qudit in self._qudits:
             qdreg = qudit.register
-            if qdreg is None:
+            if qdreg is None or not self.has_register(qdreg):
                 out.add_qudits([qudit])
             elif id(qdreg) not in added:
                 added.add(id(qdreg))
                 out.add_register(qdreg)
+        # Empty registers own no qudit, so the loop never met them.
+        out.add_register(*(qdreg for qdreg in self._qdregs if qdreg.size == 0))
 
         added.clear()
         for cldigit in self._cldigits:
             cbreg = cldigit.register
-            if cbreg is None:
+            if cbreg is None or not self.has_register(cbreg):
                 out.add_cldigits([cldigit])
             elif id(cbreg) not in added:
                 added.add(id(cbreg))
                 out.add_register(cbreg)
+        out.add_register(*(cbreg for cbreg in self._cbregs if cbreg.size == 0))
 
         out.global_phase = self.global_phase
         out.metadata = dict(self.metadata)
@@ -2410,7 +2668,8 @@ class QuditQuantumCircuit:
             circuit.
 
         Raises:
-            QuditCircuitError: On a width or dimension mismatch.
+            QuditCircuitError: On a width or dimension mismatch, or if
+                ``qudits``/``cldigits`` repeat a target.
         """
         mapped_qudits = (
             self._qudits[: other.num_qudits]
@@ -2432,6 +2691,8 @@ class QuditQuantumCircuit:
                 f"cannot compose a circuit with {other.num_cldigits} "
                 f"cldigit(s) onto {len(mapped_cldigits)} target(s).",
             )
+        self._check_duplicates(mapped_qudits, "qudit")
+        self._check_duplicates(mapped_cldigits, "cldigit")
         for source, target in zip(other.qudits, mapped_qudits, strict=True):
             if source.dim != target.dim:
                 raise QuditCircuitError(
@@ -2496,7 +2757,8 @@ class QuditQuantumCircuit:
             return rebuilt
 
         destination = self if inplace else self.copy()
-        replay(destination, other)
+        with destination._rollback_on_error():  # noqa: SLF001
+            replay(destination, other)
         destination.global_phase = (
             destination.global_phase + other.global_phase
         )
@@ -2629,13 +2891,19 @@ class QuditQuantumCircuit:
         Returns:
             One level per cldigit, in cldigit order, or ``None`` if the
             shot was dropped.
+
+        Raises:
+            QuditCircuitError: On a width mismatch, an unknown
+                ``on_invalid``, or on leakage when
+                ``on_invalid='raise'``.
         """
-        return decode_bitstring(
-            bitstring,
-            self.cldigit_widths,
-            self.cldigit_dims,
-            on_invalid=on_invalid,
-        )
+        with reraise_as(QuditCircuitError):
+            return decode_bitstring(
+                bitstring,
+                self.cldigit_widths,
+                self.cldigit_dims,
+                on_invalid=on_invalid,
+            )
 
     def decode_counts(
         self,
@@ -2655,6 +2923,9 @@ class QuditQuantumCircuit:
             :func:`~qiskit_qudits.utils.encoding.format_levels` for a
             Qiskit-ordered display string.
 
+        Raises:
+            QuditCircuitError: See :meth:`decode_bitstring`.
+
         Examples:
             .. code-block:: python
 
@@ -2662,9 +2933,10 @@ class QuditQuantumCircuit:
                 for levels, shots in qc.decode_counts(raw).items():
                     print(format_levels(levels), shots)
         """
-        return decode_counts(
-            counts,
-            self.cldigit_widths,
-            self.cldigit_dims,
-            on_invalid=on_invalid,
-        )
+        with reraise_as(QuditCircuitError):
+            return decode_counts(
+                counts,
+                self.cldigit_widths,
+                self.cldigit_dims,
+                on_invalid=on_invalid,
+            )

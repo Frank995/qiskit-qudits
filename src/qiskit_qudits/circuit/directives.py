@@ -30,6 +30,7 @@ from qiskit_qudits.utils.encoding import (
     validate_basis_states,
 )
 from qiskit_qudits.utils.validation import (
+    reraise_as,
     validate_dim,
     validate_vector,
 )
@@ -78,8 +79,14 @@ class QuditDirective(Instruction, ABC):
             params: Values stored in :attr:`params` for introspection.
             label: Optional display label.
 
+        Raises:
+            QuditCircuitError: If a dimension is not an integer
+                in ``[2, 16]``.
         """
-        self._dims: tuple[int, ...] = tuple(validate_dim(dim) for dim in dims)
+        with reraise_as(QuditCircuitError):
+            self._dims: tuple[int, ...] = tuple(
+                validate_dim(dim) for dim in dims
+            )
         self._widths: tuple[int, ...] = tuple(
             qubits_per_qudit(dim) for dim in self._dims
         )
@@ -259,7 +266,8 @@ class QuditMeasure(QuditDirective):
             dims: Dimension of each measured qudit.
 
         """
-        widths = [qubits_per_qudit(validate_dim(dim)) for dim in dims]
+        with reraise_as(QuditCircuitError):
+            widths = [qubits_per_qudit(validate_dim(dim)) for dim in dims]
         super().__init__(
             "measure",
             dims,
@@ -281,16 +289,19 @@ class QuditMeasure(QuditDirective):
             cldigits: Resolved target cldigits, in target order.
 
         Raises:
-            QuditCircuitError: If a cldigit is too narrow for its qudit,
-                or on an arity or dimension mismatch.
+            QuditCircuitError: If a cldigit is sized for a different
+                dimension than its qudit, or on an arity or dimension
+                mismatch.
         """
         self._check_targets(qudits, cldigits)
         for qudit, cldigit in zip(qudits, cldigits, strict=True):
-            if cldigit.num_clbits != qudit.num_qubits:
+            # Comparing widths is not enough: a ququart and a qutrit
+            # cldigit both use 2 bits, but decoding would then treat
+            # the valid level 3 as leakage.
+            if cldigit.dim != qudit.dim:
                 raise QuditCircuitError(
-                    f"cannot measure a {qudit.dim}-level qudit "
-                    f"({qudit.num_qubits} qubit(s)) into a cldigit of "
-                    f"{cldigit.num_clbits} bit(s).",
+                    f"cannot measure a {qudit.dim}-level qudit into a "
+                    f"cldigit sized for {cldigit.dim} levels.",
                 )
         for qudit, cldigit in zip(qudits, cldigits, strict=True):
             for qubit, clbit in zip(qudit.qubits, cldigit.clbits, strict=True):
@@ -316,9 +327,16 @@ class QuditInitializeLevels(QuditDirective):
             states: Target state index to prepare on each qudit,
                 in target order.
 
+        Raises:
+            QuditCircuitError: On an invalid dimension, a length
+                mismatch or an out-of-range level.
         """
-        dims = tuple(validate_dim(dim) for dim in dims)
-        self._states: tuple[int, ...] = validate_basis_states(states, dims)
+        with reraise_as(QuditCircuitError):
+            dims = tuple(validate_dim(dim) for dim in dims)
+            self._states: tuple[int, ...] = validate_basis_states(
+                states,
+                dims,
+            )
         super().__init__("initialize", dims, params=list(self._states))
 
     @property
@@ -374,18 +392,27 @@ class QuditStatePreparation(QuditDirective):
                 (i.e. first target) first.
             amplitudes: :math:`\prod_i d_i` normalised amplitudes.
 
+        Raises:
+            QuditCircuitError: On an invalid dimension, a non-vector,
+                a length mismatch or a non-normalised state.
         """
-        dims = tuple(validate_dim(dim) for dim in dims)
-        vector = validate_vector(amplitudes)
-        # `embed_state` performs all validation;
-        # keep the logical vector.
-        _ = embed_state(dims, vector)
+        with reraise_as(QuditCircuitError):
+            dims = tuple(validate_dim(dim) for dim in dims)
+            vector = validate_vector(amplitudes)
+            # `embed_state` performs all validation;
+            # keep the logical vector.
+            _ = embed_state(dims, vector)
+        # Own a read-only copy: `validate_vector` may return a view of
+        # the caller's array, and a later mutation of it would
+        # otherwise change every replay of this directive.
+        vector = vector.copy()
+        vector.flags.writeable = False
         self._amplitudes = vector
         super().__init__("initialize", dims, params=[vector])
 
     @property
     def amplitudes(self) -> np.typing.NDArray[np.complex128]:
-        """The logical qudit state-vector."""
+        """The logical qudit state-vector (read-only)."""
         return self._amplitudes
 
     def apply(

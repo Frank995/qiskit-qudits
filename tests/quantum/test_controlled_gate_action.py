@@ -23,7 +23,7 @@ its own), never from the strides or index helpers the implementation
 uses, so the tests are an independent statement of the physics.
 
 Leakage handling (basis states outside the valid subspace must be
-fixed points) is covered by ``test_multi_gate_unitarity.py``.
+fixed points) is covered by ``test_controlled_gate_unitarity.py``.
 """
 
 from __future__ import annotations

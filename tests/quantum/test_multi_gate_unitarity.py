@@ -1,11 +1,12 @@
 """Unitarity and encoding safety of the multi-target qudit gate matrices.
 
-``SWAP`` and the qudit ``QFT`` act jointly on several qudits sharing a
-common dimension. As for the controlled gates, the register is
-encoded as the tensor product of one padded ``2**n`` block per qudit,
-so the valid subspace is not the leading contiguous block: a basis
-state is valid only when *every* qudit level is below the shared
-dimension. The checks here therefore work on explicit index sets:
+``SWAP``, the qudit ``QFT`` and its inverse ``QFTdg`` act jointly on
+several qudits sharing a common dimension. As for the controlled
+gates, the register is encoded as the tensor product of one padded
+``2**n`` block per qudit, so the valid subspace is not the leading
+contiguous block: a basis state is valid only when *every* qudit
+level is below the shared dimension. The checks here therefore work
+on explicit index sets:
 
 * the full ``2**N x 2**N`` matrix is unitary;
 * the ``d**N x d**N`` block spanned by the valid states is already
@@ -31,7 +32,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 import pytest
 
-from qiskit_qudits.gates import QuditQFTGate, QuditSWAPGate
+from qiskit_qudits.gates import QuditQFTdgGate, QuditQFTGate, QuditSWAPGate
 from tests.helpers import ATOL, assert_allclose, assert_unitary, gate_matrix
 
 if TYPE_CHECKING:
@@ -79,11 +80,17 @@ def _gate_cases(*, leaky_only: bool) -> list[object]:
     for num_qudits, dim in QFT_CONFIGS:
         if leaky_only and not _has_leakage((dim,) * num_qudits):
             continue
-        cases.append(
-            pytest.param(
-                lambda n=num_qudits, d=dim: QuditQFTGate(n, d),
-                id=f"QFT-n{num_qudits}-d{dim}",
-            ),
+        cases.extend(
+            [
+                pytest.param(
+                    lambda n=num_qudits, d=dim: QuditQFTGate(n, d),
+                    id=f"QFT-n{num_qudits}-d{dim}",
+                ),
+                pytest.param(
+                    lambda n=num_qudits, d=dim: QuditQFTdgGate(n, d),
+                    id=f"QFTdg-n{num_qudits}-d{dim}",
+                ),
+            ],
         )
     return cases
 
@@ -295,9 +302,16 @@ def test_swap_matrix_is_unitary_at_the_maximum_dimension() -> None:
 
 
 @pytest.mark.slow
-def test_qft_matrix_is_unitary_at_the_maximum_dimension() -> None:
-    """Check QFT stays unitary at the largest supported qudit dimension."""
-    gate = QuditQFTGate(2, MAX_DIM)
+@pytest.mark.parametrize(
+    "gate_class",
+    [QuditQFTGate, QuditQFTdgGate],
+    ids=["QFT", "QFTdg"],
+)
+def test_qft_matrix_is_unitary_at_the_maximum_dimension(
+    gate_class: type[QuditQFTGate | QuditQFTdgGate],
+) -> None:
+    """Check (inverse) QFT stays unitary at the largest dimension."""
+    gate = gate_class(2, MAX_DIM)
     matrix = gate_matrix(gate)
 
     assert matrix.shape == (gate.hilbert_dim, gate.hilbert_dim)
