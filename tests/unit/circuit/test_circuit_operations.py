@@ -2,9 +2,9 @@
 
 Covers every single-qudit gate helper (including broadcasting, labels
 and per-qudit dimensions), the controlled and multi-qudit helpers
-(``sumx`` / ``sumxdg`` / ``sump`` / ``swap`` / ``qft``), the
-``barrier`` / ``reset`` / ``measure`` / ``measure_all`` directives and
-the two initialisation entry points.
+(``sumx`` / ``sumxdg`` / ``sump`` / ``swap`` / ``qft`` / ``qftdg``),
+the ``barrier`` / ``reset`` / ``measure`` / ``measure_all`` directives
+and the two initialisation entry points.
 
 Only bookkeeping is asserted here: what an operation *does* to a state
 is the business of the ``tests/quantum`` suite.
@@ -36,6 +36,7 @@ from qiskit_qudits.gates import (
     QuditKGate,
     QuditNOTGate,
     QuditPGate,
+    QuditQFTdgGate,
     QuditQFTGate,
     QuditSdgGate,
     QuditSGate,
@@ -539,28 +540,58 @@ class TestSwapHelper:
             circuit.swap(0, 0)
 
 
-class TestQftHelper:
-    """The register-wide ``qft`` helper."""
+#: ``(helper name, gate class, operation name)`` of the Fourier
+#: transform helpers.
+QFT_HELPERS = [
+    ("qft", QuditQFTGate, "QFT"),
+    ("qftdg", QuditQFTdgGate, "QFTdg"),
+]
 
-    def test_qft_defaults_to_every_qudit(self) -> None:
+parametrize_qft_helpers = pytest.mark.parametrize(
+    ("helper", "gate_class", "gate_name"),
+    QFT_HELPERS,
+    ids=[helper for helper, _, _ in QFT_HELPERS],
+)
+
+parametrize_qft_helper_names = pytest.mark.parametrize(
+    "helper",
+    [helper for helper, _, _ in QFT_HELPERS],
+    ids=[helper for helper, _, _ in QFT_HELPERS],
+)
+
+
+class TestQftHelpers:
+    """The register-wide ``qft`` and ``qftdg`` helpers."""
+
+    @parametrize_qft_helpers
+    def test_helper_defaults_to_every_qudit(
+        self,
+        helper: str,
+        gate_class: type,
+        gate_name: str,
+    ) -> None:
         """Omitting ``qudits`` transforms the whole circuit."""
         circuit = QuditQuantumCircuit(3, dim=3)
 
-        instruction = circuit.qft()
+        instruction = getattr(circuit, helper)()
 
         assert isinstance(instruction, QuditCircuitInstruction)
-        assert isinstance(instruction.operation, QuditQFTGate)
+        assert isinstance(instruction.operation, gate_class)
         assert instruction.operation.num_qudits == 3
         assert instruction.operation.dims == (3, 3, 3)
         assert instruction.qudits == circuit.qudits
-        assert circuit.circuit.data[0].operation.name == "QFT"
+        assert circuit.circuit.data[0].operation.name == gate_name
         assert list(circuit.circuit.data[0].qubits) == circuit.qubits
 
-    def test_qft_honours_an_explicit_target_order(self) -> None:
+    @parametrize_qft_helper_names
+    def test_helper_honours_an_explicit_target_order(
+        self,
+        helper: str,
+    ) -> None:
         """Targets are used in the order the specifier implies."""
         circuit = QuditQuantumCircuit(3, dim=3)
 
-        instruction = circuit.qft([2, 0])
+        instruction = getattr(circuit, helper)([2, 0])
 
         assert instruction.operation.num_qudits == 2
         assert instruction.qudits == (circuit.qudits[2], circuit.qudits[0])
@@ -569,41 +600,60 @@ class TestQftHelper:
             *circuit.qudits[0].qubits,
         ]
 
-    def test_qft_forwards_the_label(self) -> None:
+    @parametrize_qft_helper_names
+    def test_helper_forwards_the_label(self, helper: str) -> None:
         """``label`` is stored on the gate."""
         circuit = QuditQuantumCircuit(2, dim=3)
 
-        instruction = circuit.qft(label="tag")
+        instruction = getattr(circuit, helper)(label="tag")
 
         assert instruction.operation.label == "tag"
 
+    @parametrize_qft_helper_names
     @pytest.mark.parametrize(
         "qudits",
         [[0], ()],
         ids=["one-target", "no-targets"],
     )
-    def test_qft_needs_at_least_two_qudits(self, qudits: object) -> None:
+    def test_helper_needs_at_least_two_qudits(
+        self,
+        qudits: object,
+        helper: str,
+    ) -> None:
         """A one-qudit Fourier transform is just a Hadamard."""
         circuit = QuditQuantumCircuit(3, dim=3)
 
         with pytest.raises(QuditCircuitError, match="at least 2 qudits"):
-            circuit.qft(qudits)
+            getattr(circuit, helper)(qudits)
 
-    def test_qft_rejects_duplicate_targets(self) -> None:
+        assert len(circuit.data) == 0
+
+    @parametrize_qft_helper_names
+    def test_helper_rejects_duplicate_targets(self, helper: str) -> None:
         """The same qudit cannot appear twice in the register."""
         circuit = QuditQuantumCircuit(3, dim=3)
 
         with pytest.raises(QuditCircuitError, match="duplicate qudit"):
-            circuit.qft([0, 0])
+            getattr(circuit, helper)([0, 0])
 
-    def test_qft_rejects_mixed_dimensions(self) -> None:
+    @parametrize_qft_helper_names
+    def test_helper_rejects_mixed_dimensions(self, helper: str) -> None:
         """The transform is only defined on a homogeneous register."""
         circuit = mixed_circuit()
 
         with pytest.raises(QuditCircuitError, match="equal dimension"):
-            circuit.qft()
+            getattr(circuit, helper)()
 
         assert len(circuit.data) == 0
+
+    def test_qftdg_records_the_inverse_of_qft(self) -> None:
+        """``qftdg()`` logs exactly what inverting ``qft()`` logs."""
+        forward = QuditQuantumCircuit(3, dim=3)
+        forward.qft()
+        backward = QuditQuantumCircuit(3, dim=3)
+        backward.qftdg()
+
+        assert backward == forward.inverse()
 
 
 class TestBarrier:

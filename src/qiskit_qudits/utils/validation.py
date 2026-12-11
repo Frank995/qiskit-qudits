@@ -100,12 +100,18 @@ def validate_float_finite(
 
     Raises:
         TypeError: If ``value`` is not float-like.
-        ValueError: If ``value`` is not finite.
+        ValueError: If ``value`` is not finite, including integers too
+            large to be represented as a float.
     """
     if not is_real(value):
         raise TypeError(f"{name} must be a float, got {type(value).__name__}.")
 
-    coerced = float(value)
+    try:
+        coerced = float(value)
+    except OverflowError as exc:
+        raise ValueError(
+            f"{name} must be finite, got an integer too large for a float.",
+        ) from exc
     if not isfinite(coerced):
         raise ValueError(f"{name} must be finite, got {coerced}.")
     return coerced

@@ -7,7 +7,8 @@ exist and both are checked:
 
 * when every register dimension is a power of two, hand-written
   constructions are used (the SUMXdg-SUMX-SUMXdg-K sequence for
-  ``SWAP`` and the H/SUMP/SWAP cascade for ``QFT``);
+  ``SWAP``, the Hdg/SUMP/SWAP cascade for ``QFT`` and its exact
+  mirror image for ``QFTdg``);
 * the remaining dimensions fall back to generic unitary synthesis.
 """
 
@@ -212,6 +213,54 @@ def test_qftdg_definition_reproduces_the_gate_matrix(
         gate_matrix(gate),
         message="the decomposition does not implement the gate matrix",
     )
+
+
+@_parametrize_qft(DENSE_QFT_CONFIGS)
+def test_power_of_two_qftdg_definitions_use_the_qudit_gate_cascade(
+    num_qudits: int,
+    dim: int,
+) -> None:
+    """Check the QFTdg cascade has the textbook gate counts."""
+    counter = Counter(_operation_names(QuditQFTdgGate(num_qudits, dim)))
+
+    assert counter == Counter(
+        {
+            "H": num_qudits,
+            "SUMP": num_qudits * (num_qudits - 1) // 2,
+            "SWAP": num_qudits // 2,
+        },
+    )
+
+
+@_parametrize_qft(DENSE_QFT_CONFIGS)
+def test_power_of_two_qftdg_cascade_mirrors_the_qft_cascade(
+    num_qudits: int,
+    dim: int,
+) -> None:
+    """Check QFTdg runs QFT's cascade backwards, each gate inverted.
+
+    Gate by gate, the inverse cascade must be the forward one read in
+    reverse order with every gate replaced by its inverse (``Hdg`` by
+    ``H``, ``SUMP(theta)`` by ``SUMP(-theta)``) on the same qubits.
+    """
+    forward = QuditQFTGate(num_qudits, dim).definition
+    backward = QuditQFTdgGate(num_qudits, dim).definition
+    assert forward is not None
+    assert backward is not None
+    assert len(backward.data) == len(forward.data)
+
+    for step, (inverted, original) in enumerate(
+        zip(backward.data, reversed(forward.data), strict=True),
+    ):
+        expected = original.operation.inverse()
+        message = f"step {step} does not mirror the QFT cascade"
+        assert inverted.operation.name == expected.name, message
+        assert inverted.operation.params == pytest.approx(
+            expected.params,
+        ), message
+        assert [backward.find_bit(bit).index for bit in inverted.qubits] == [
+            forward.find_bit(bit).index for bit in original.qubits
+        ], message
 
 
 @_parametrize_qft(LEAKY_QFT_CONFIGS)

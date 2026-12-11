@@ -31,6 +31,7 @@ from tests.helpers import (
     assert_allclose,
     assert_deterministic_outcome,
     assert_distribution_close,
+    fourier_phase_ramp,
     logical_statevector,
     run_counts,
     sample_levels,
@@ -399,6 +400,43 @@ class TestComposeInverseRoundTrip:
         assert_allclose(
             logical_statevector(composed),
             logical_statevector(circuit),
+        )
+
+
+class TestFourierPhaseReadout:
+    """Measuring after ``qftdg`` reveals the encoded frequency."""
+
+    @pytest.mark.parametrize(
+        ("num_qudits", "dim", "frequency"),
+        [(2, 3, 5), (2, 4, 11), (3, 2, 6), (2, 5, 17)],
+        ids=["n2-d3-k5", "n2-d4-k11", "n3-d2-k6", "n2-d5-k17"],
+    )
+    def test_every_shot_reads_the_frequency(
+        self,
+        num_qudits: int,
+        dim: int,
+        frequency: int,
+        seed: int,
+    ) -> None:
+        """Phase estimation's read-out is deterministic, shot by shot."""
+        circuit = fourier_phase_ramp(
+            num_qudits,
+            dim,
+            frequency,
+            measured=True,
+        )
+        circuit.qftdg()
+        circuit.measure(range(num_qudits), range(num_qudits))
+
+        observed = sample_levels(circuit, shots=SHORT_RUN_SHOTS, seed=seed)
+
+        expected = tuple(
+            (frequency // dim**i) % dim for i in range(num_qudits)
+        )
+        assert_deterministic_outcome(
+            observed,
+            expected,
+            shots=SHORT_RUN_SHOTS,
         )
 
 

@@ -4,10 +4,12 @@ Each class pins one bug found while reviewing ``v1.0.0rc1``:
 
 * measuring a qudit into a cldigit sized for another dimension;
 * register-owned qudits added as loose qudits;
+* registers aliasing the encoding bits of loose qudits/cldigits;
 * operations that failed half-way and left partial state behind;
 * the QFT inverse losing its qudit dimensions;
 * inputs that were silently accepted (string angles, negative sizes,
   unknown leakage policies) or wrongly rejected (NumPy arrays);
+* integers too large for a float escaping as ``OverflowError``;
 * validation errors escaping as plain ``ValueError``/``TypeError``
   instead of the library's Qiskit-style exceptions.
 """
@@ -131,6 +133,65 @@ class TestForeignRegisterQudits:
         assert snapshot(circuit) == before
         # The name was not reserved by the failed call.
         circuit.add_register(QuditRegister(1, 3, "R"))
+
+
+class TestRegisterBitAliasing:
+    """A register cannot reuse bits that loose members brought in."""
+
+    def test_qudit_register_over_loose_qudit_qubits(self) -> None:
+        """Two ququarts used to end up on the same two qubits."""
+        register = QuditRegister(1, 4, "r")
+        circuit = QuditQuantumCircuit()
+        circuit.add_qudits([Qudit(4, list(register.qreg))])
+        before = snapshot(circuit)
+
+        with pytest.raises(QuditCircuitError, match="shares encoding bits"):
+            circuit.add_register(register)
+
+        assert snapshot(circuit) == before
+        assert (circuit.num_qudits, circuit.num_qubits) == (1, 2)
+
+    def test_partially_overlapping_qudit_register(self) -> None:
+        """Sharing a single qubit is enough to be rejected."""
+        register = QuditRegister(2, 2, "r")
+        circuit = QuditQuantumCircuit()
+        circuit.add_qudits([Qudit(2, [register.qreg[1]])])
+
+        with pytest.raises(QuditCircuitError, match="shares encoding bits"):
+            circuit.add_register(register)
+        assert circuit.num_qudits == 1
+
+    def test_cldigit_register_over_loose_cldigit_clbits(self) -> None:
+        """Same contract for cldigits."""
+        register = ClDigitRegister(1, 4, "c")
+        circuit = QuditQuantumCircuit()
+        circuit.add_cldigits([ClDigit(4, list(register.creg))])
+        before = snapshot(circuit)
+
+        with pytest.raises(QuditCircuitError, match="shares encoding bits"):
+            circuit.add_register(register)
+
+        assert snapshot(circuit) == before
+        assert (circuit.num_cldigits, circuit.num_clbits) == (1, 2)
+
+    def test_failing_register_blocks_the_whole_call(self) -> None:
+        """Registers listed before the aliasing one are not added."""
+        register = QuditRegister(1, 4, "r")
+        circuit = QuditQuantumCircuit()
+        circuit.add_qudits([Qudit(4, list(register.qreg))])
+        before = snapshot(circuit)
+
+        with pytest.raises(QuditCircuitError, match="shares encoding bits"):
+            circuit.add_register(QuditRegister(1, 3, "ok"), register)
+        assert snapshot(circuit) == before
+
+    def test_unrelated_registers_are_still_accepted(self) -> None:
+        """Loose qudits with fresh qubits do not block a register."""
+        circuit = QuditQuantumCircuit()
+        circuit.add_qudits([Qudit(4)])
+        circuit.add_cldigits([ClDigit(4)])
+        circuit.add_register(QuditRegister(1, 4, "q"), ClDigitRegister(1, 4))
+        assert (circuit.num_qudits, circuit.num_cldigits) == (2, 2)
 
 
 class TestAtomicity:
@@ -257,6 +318,24 @@ class TestInputValidation:
         circuit = QuditQuantumCircuit(2, dim=3)
         with pytest.raises(QuditCircuitError, match="theta must be"):
             circuit.sump(theta, 0, 1)
+
+    def test_p_rejects_integers_too_large_for_a_float(self) -> None:
+        """``float(10**400)`` used to escape as ``OverflowError``."""
+        circuit = QuditQuantumCircuit(1, dim=3)
+        with pytest.raises(QuditCircuitError, match="theta must be finite"):
+            circuit.p(10**400, 0)
+        assert len(circuit.data) == 0
+
+    def test_global_phase_rejects_integers_too_large_for_a_float(
+        self,
+    ) -> None:
+        """Both the constructor and the setter are covered."""
+        with pytest.raises(QuditCircuitError, match="global_phase must be"):
+            QuditQuantumCircuit(1, dim=3, global_phase=-(10**400))
+        circuit = QuditQuantumCircuit(1, dim=3)
+        with pytest.raises(QuditCircuitError, match="global_phase must be"):
+            circuit.global_phase = 10**400
+        assert circuit.global_phase == 0
 
     def test_numpy_angles_are_still_accepted(self) -> None:
         """NumPy scalars remain valid angles."""
@@ -399,6 +478,7 @@ class TestExceptionHierarchy:
             lambda: QuditQuantumCircuit(1, dim=1),
             lambda: QuditQuantumCircuit(1, dim=3, global_phase=np.nan),
             lambda: QuditQuantumCircuit(1, dim=3).p("a", 0),
+            lambda: QuditQuantumCircuit(1, dim=3).p(10**400, 0),
             lambda: QuditQuantumCircuit(1, dim=3).initialize([1, 1, 1]),
             lambda: QuditQuantumCircuit(1, dim=3).initialize_levels("3"),
             lambda: QuditQuantumCircuit(2, dim=3).initialize_levels("1"),
@@ -413,6 +493,7 @@ class TestExceptionHierarchy:
             "circuit-dim",
             "global-phase",
             "angle",
+            "huge-angle",
             "unnormalised-state",
             "level-out-of-range",
             "level-count",

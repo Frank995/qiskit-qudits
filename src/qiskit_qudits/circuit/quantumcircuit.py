@@ -51,6 +51,7 @@ from qiskit_qudits.gates import (
     QuditKGate,
     QuditNOTGate,
     QuditPGate,
+    QuditQFTdgGate,
     QuditQFTGate,
     QuditSdgGate,
     QuditSGate,
@@ -88,6 +89,7 @@ if TYPE_CHECKING:
     from qiskit_qudits.circuit.qudit import QuditSpecifier
     from qiskit_qudits.gates.base.controlledgate import QuditControlledGate
     from qiskit_qudits.gates.base.gate import QuditGate
+    from qiskit_qudits.gates.base.multigate import QuditMultiGate
     from qiskit_qudits.utils.consts import FloatLike, IntLike, VectorLike
     from qiskit_qudits.utils.encoding import InvalidPolicy, Levels
 
@@ -161,6 +163,23 @@ class _QuditControlledPhaseGateFactory(Protocol):
         label: str | None = None,
     ) -> QuditControlledGate:
         """Instantiate the gate for the given qudit dimensions."""
+        ...
+
+
+class _QuditFourierGateFactory(Protocol):
+    """Constructor shape of a register-wide Fourier transform gate."""
+
+    gate_name: str
+    MIN_QUDITS: int
+
+    def __call__(
+        self,
+        num_qudits: IntLike,
+        dim: IntLike,
+        *,
+        label: str | None = None,
+    ) -> QuditMultiGate:
+        """Instantiate the gate over ``num_qudits`` equal qudits."""
         ...
 
 
@@ -571,7 +590,8 @@ class QuditQuantumCircuit:
         Raises:
             QuditCircuitError: On an unsupported type, a duplicate
                 register, a name clash, or a register some of whose
-                qudits/cldigits are already in the circuit. Every
+                qudits/cldigits, or their encoding bits, are already in
+                the circuit. Every
                 register is checked first, so nothing is added when an
                 error is raised.
         """
@@ -634,6 +654,20 @@ class QuditQuantumCircuit:
             raise QuditCircuitError(
                 f"{present[0]!r} of register '{register.name}' is already "
                 "in this circuit.",
+            )
+        # Distinct qudits/cldigits may still alias bits that loose ones
+        # already brought into the encoded circuit, which Qiskit's own
+        # ``add_register`` would silently accept.
+        if isinstance(register, QuditRegister):
+            existing: set[Qubit | Clbit] = set(self._circuit.qubits)
+            bits: list[Qubit | Clbit] = list(register.qreg)
+        else:
+            existing = set(self._circuit.clbits)
+            bits = list(register.creg)
+        if any(bit in existing for bit in bits):
+            raise QuditCircuitError(
+                f"register '{register.name}' shares encoding bits with "
+                "qudits/cldigits already in this circuit.",
             )
 
     def add_qudits(self, qudits: Sequence[Qudit]) -> None:
@@ -1776,6 +1810,53 @@ class QuditQuantumCircuit:
                 for left, right in zip(first, second, strict=True)
             )
 
+    def _append_fourier_gate(
+        self,
+        factory: _QuditFourierGateFactory,
+        qudits: QuditSpecifier | None,
+        label: str | None,
+    ) -> QuditCircuitInstruction:
+        """Append a Fourier transform gate over a qudit register.
+
+        Args:
+            factory: The gate class, :class:`.QuditQFTGate` or
+                :class:`.QuditQFTdgGate`.
+            qudits: The target qudit(s), in transform order. ``None``
+                targets every qudit of the circuit, in order.
+            label: Optional display label.
+
+        Returns:
+            The recorded instruction.
+
+        Raises:
+            QuditCircuitError: If fewer than ``factory.MIN_QUDITS``
+                qudits are targeted, a target is repeated, or the
+                targets do not all share the same dimension.
+        """
+        targets = tuple(
+            (
+                self._qudits
+                if qudits is None
+                else self._qudit_argument_conversion(qudits)
+            ),
+        )
+        if len(targets) < factory.MIN_QUDITS:
+            raise QuditCircuitError(
+                f"'{factory.gate_name}' needs at least "
+                f"{factory.MIN_QUDITS} qudits, got {len(targets)}.",
+            )
+        self._check_duplicates(targets, "qudit")
+
+        return self.append(
+            factory(
+                len(targets),
+                self._common_dim(targets, factory.gate_name),
+                label=label,
+            ),
+            targets,
+            copy=False,
+        )
+
     def qft(
         self,
         qudits: QuditSpecifier | None = None,
@@ -1817,29 +1898,46 @@ class QuditQuantumCircuit:
                 qc.qft()                 # over the whole register
                 qc.qft([0, 1])           # over a sub-register
         """
-        targets = tuple(
-            (
-                self._qudits
-                if qudits is None
-                else self._qudit_argument_conversion(qudits)
-            ),
-        )
-        if len(targets) < QuditQFTGate.MIN_QUDITS:
-            raise QuditCircuitError(
-                f"qft needs at least {QuditQFTGate.MIN_QUDITS} qudits, "
-                f"got {len(targets)}.",
-            )
-        self._check_duplicates(targets, "qudit")
+        return self._append_fourier_gate(QuditQFTGate, qudits, label)
 
-        return self.append(
-            QuditQFTGate(
-                len(targets),
-                self._common_dim(targets, QuditQFTGate.gate_name),
-                label=label,
-            ),
-            targets,
-            copy=False,
-        )
+    def qftdg(
+        self,
+        qudits: QuditSpecifier | None = None,
+        *,
+        label: str | None = None,
+    ) -> QuditCircuitInstruction:
+        r"""Apply the inverse quantum Fourier transform.
+
+        The adjoint of :meth:`qft`, with the same target-order
+        convention (the first target holds the least-significant
+        digit):
+
+        .. math::
+
+            QFT^\dagger \lvert y \rangle = \frac{1}{\sqrt{d^n}}
+                \sum_{x=0}^{d^n - 1} \omega^{-xy} \lvert x \rangle,
+                \quad \omega = e^{i 2\pi / d^n}
+
+        Args:
+            qudits: The target qudit(s), in transform order. Defaults
+                to every qudit of the circuit, in order.
+            label: Optional display label.
+
+        Returns:
+            The recorded instruction.
+
+        Raises:
+            QuditCircuitError: If fewer than two qudits are targeted
+                or they do not all share the same dimension.
+
+        Examples:
+            .. code-block:: python
+
+                qc = QuditQuantumCircuit(3, dim=4)
+                qc.qft()
+                qc.qftdg()               # undoes the transform
+        """
+        return self._append_fourier_gate(QuditQFTdgGate, qudits, label)
 
     # ---------------------------------------------------------------- #
     # Directives

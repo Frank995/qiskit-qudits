@@ -1,8 +1,9 @@
 """Shared helpers for the :mod:`qiskit_qudits` test-suite.
 
 Everything that more than one test module needs lives here: matrix
-extraction, unitarity assertions, simulation shortcuts and the
-statistical comparison used by the user-level tests.
+extraction, unitarity assertions, simulation shortcuts, the
+statistical comparison used by the user-level tests and the circuit
+builders shared by several integration suites.
 
 Conventions mirror the library (see
 :mod:`qiskit_qudits.utils.encoding`): everything is little-endian, so
@@ -20,6 +21,7 @@ from qiskit import transpile
 from qiskit.providers.basic_provider import BasicSimulator
 from qiskit.quantum_info import Operator, Statevector
 
+from qiskit_qudits.circuit.quantumcircuit import QuditQuantumCircuit
 from qiskit_qudits.utils.encoding import project_state
 
 if TYPE_CHECKING:
@@ -27,7 +29,6 @@ if TYPE_CHECKING:
 
     from qiskit.circuit import QuantumCircuit
 
-    from qiskit_qudits.circuit.quantumcircuit import QuditQuantumCircuit
     from qiskit_qudits.gates.base.gate import QuditGate
 
 #: Default absolute tolerance for floating-point matrix comparisons.
@@ -297,3 +298,50 @@ def assert_deterministic_outcome(
 def parametrize_dims(dims: Sequence[int] = ALL_DIMS) -> pytest.MarkDecorator:
     """Return a ``dim`` parametrisation with readable test ids."""
     return pytest.mark.parametrize("dim", dims, ids=[f"d{d}" for d in dims])
+
+
+# ------------------------------------------------------------------ #
+# Circuits
+# ------------------------------------------------------------------ #
+def fourier_phase_ramp(
+    num_qudits: int,
+    dim: int,
+    frequency: int,
+    *,
+    measured: bool = False,
+) -> QuditQuantumCircuit:
+    r"""Prepare :math:`\sum_x \omega^{kx} \lvert x \rangle / \sqrt{N}`.
+
+    Here :math:`N = d^n`, :math:`\omega = e^{2 i \pi / N}`,
+    :math:`k` is ``frequency`` and :math:`x = \sum_i x_i d^i` is the
+    register value (qudit 0 least significant). Only single-qudit
+    gates are used, so the state is built independently of the QFT:
+
+    * ``h`` puts each qudit in the flat superposition;
+    * ``p(theta_i)`` on qudit ``i`` multiplies level :math:`x_i` by
+      :math:`e^{2 i x_i \theta_i / d}`; with
+      :math:`\theta_i = \pi k / d^{n - 1 - i}` that is
+      :math:`\omega^{k x_i d^i}`, and the product over the qudits is
+      :math:`\omega^{k x}`.
+
+    Args:
+        num_qudits: Register size :math:`n`.
+        dim: Shared qudit dimension :math:`d`.
+        frequency: The frequency :math:`k` to encode.
+        measured: Also add one cldigit per qudit, so the caller can
+            measure the register into them.
+
+    Returns:
+        The preparation circuit, without any measurement.
+    """
+    circuit = QuditQuantumCircuit(
+        num_qudits,
+        num_qudits if measured else 0,
+        dim=dim,
+    )
+    circuit.h(range(num_qudits))
+    for position in range(num_qudits):
+        circuit.p(
+            np.pi * frequency / dim ** (num_qudits - 1 - position), position
+        )
+    return circuit

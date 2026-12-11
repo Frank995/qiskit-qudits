@@ -23,6 +23,7 @@ from tests.helpers import (
     assert_allclose,
     basis_state,
     encoded_statevector,
+    fourier_phase_ramp,
     logical_statevector,
 )
 
@@ -35,6 +36,13 @@ STATEVECTOR_IDS = [f"d{dim}" for dim in STATEVECTOR_DIMS]
 #: Dimensions that leave invalid encoded basis states behind.
 LEAKY_DIMS = (3, 5, 7)
 
+#: ``(num_qudits, dim)`` registers of the Fourier read-out tests,
+#: covering both QFT synthesis branches.
+FOURIER_CONFIGS = ((2, 2), (3, 2), (2, 3), (2, 4), (3, 3), (2, 5))
+
+#: Ids matching :data:`FOURIER_CONFIGS`.
+FOURIER_IDS = [f"n{n}-d{d}" for n, d in FOURIER_CONFIGS]
+
 #: An angle that is not a multiple of pi, so the interference
 #: pattern it produces is genuinely non-uniform.
 GENERIC_THETA = 0.6
@@ -43,6 +51,13 @@ GENERIC_THETA = 0.6
 def _single_qudit(dim: int) -> QuditQuantumCircuit:
     """Return a fresh, unmeasured one-qudit circuit."""
     return QuditQuantumCircuit(1, dim=dim)
+
+
+def _digits(dim: int, num_qudits: int, value: int) -> tuple[int, ...]:
+    """Split ``value`` into base-``dim`` digits, qudit 0 first."""
+    return tuple(
+        (value // dim**position) % dim for position in range(num_qudits)
+    )
 
 
 def _interference_amplitudes(
@@ -438,3 +453,79 @@ class TestSubspaceIsNeverLeft:
 
         assert logical.size == 9
         assert abs(norm - 1.0) < ATOL
+
+
+class TestFourierPhaseReadout:
+    """``qftdg`` turns a phase ramp into the basis state of its frequency.
+
+    This is the read-out step of quantum phase estimation, run end to
+    end through the public circuit API.
+    """
+
+    @pytest.mark.parametrize(
+        ("num_qudits", "dim"),
+        FOURIER_CONFIGS,
+        ids=FOURIER_IDS,
+    )
+    def test_the_prepared_ramp_has_the_expected_phases(
+        self,
+        num_qudits: int,
+        dim: int,
+    ) -> None:
+        """The H/P preparation really is ``sum_x w^(kx)|x> / sqrt(N)``."""
+        total = dim**num_qudits
+        values = np.arange(total)
+        for frequency in range(total):
+            expected = np.exp(2j * np.pi * frequency * values / total)
+            assert_allclose(
+                logical_statevector(
+                    fourier_phase_ramp(num_qudits, dim, frequency),
+                ),
+                expected / np.sqrt(total),
+                message=f"wrong ramp for frequency {frequency}",
+            )
+
+    @pytest.mark.parametrize(
+        ("num_qudits", "dim"),
+        FOURIER_CONFIGS,
+        ids=FOURIER_IDS,
+    )
+    def test_qftdg_reads_out_every_frequency(
+        self,
+        num_qudits: int,
+        dim: int,
+    ) -> None:
+        """The register lands exactly on ``|k>``, for every ``k``."""
+        dims = (dim,) * num_qudits
+        for frequency in range(dim**num_qudits):
+            circuit = fourier_phase_ramp(num_qudits, dim, frequency)
+            circuit.qftdg()
+
+            assert_allclose(
+                logical_statevector(circuit),
+                basis_state(dims, _digits(dim, num_qudits, frequency)),
+                message=f"frequency {frequency} was not read out",
+            )
+
+    @pytest.mark.parametrize(
+        ("num_qudits", "dim"),
+        FOURIER_CONFIGS,
+        ids=FOURIER_IDS,
+    )
+    def test_qft_rebuilds_the_ramp_from_the_read_out(
+        self,
+        num_qudits: int,
+        dim: int,
+    ) -> None:
+        """``qft`` after ``qftdg`` restores the original ramp."""
+        for frequency in range(dim**num_qudits):
+            ramp = fourier_phase_ramp(num_qudits, dim, frequency)
+            circuit = ramp.copy()
+            circuit.qftdg()
+            circuit.qft()
+
+            assert_allclose(
+                logical_statevector(circuit),
+                logical_statevector(ramp),
+                message=f"the ramp of frequency {frequency} was not rebuilt",
+            )

@@ -217,6 +217,13 @@ class TestValidateFloatFinite:
         with pytest.raises(ValueError, match="must be finite"):
             validate_float_finite(value)
 
+    @pytest.mark.parametrize("value", [10**400, -(10**400)])
+    def test_rejects_integers_too_large_for_a_float(self, value: int) -> None:
+        """``float()`` overflows; that is reported as ``ValueError``."""
+        with pytest.raises(ValueError, match="must be finite") as info:
+            validate_float_finite(value)
+        assert isinstance(info.value.__cause__, OverflowError)
+
     def test_name_is_used_in_messages(self) -> None:
         """The ``name`` argument prefixes both error kinds."""
         with pytest.raises(TypeError, match=r"^theta must be a float"):

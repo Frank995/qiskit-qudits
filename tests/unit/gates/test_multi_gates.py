@@ -1,7 +1,7 @@
 """Software-contract tests for the concrete multi-qudit gates.
 
-``SWAP`` and ``QFT`` are the (uncontrolled) multi-qudit entries of
-the catalogue. What is checked here: names, register layout,
+``SWAP``, ``QFT`` and ``QFTdg`` are the (uncontrolled) multi-qudit
+entries of the catalogue. What is checked here: names, register layout,
 constructor validation, labels, the lazily built definition, the
 *type* of the inverse and the package exports. Matrices and the
 equivalence of ``definition`` with ``_build_unitary`` belong to
@@ -42,6 +42,18 @@ GATE_CLASSES: list[type[QuditMultiGate]] = [gate_cls for gate_cls, _ in GATES]
 
 #: ``(dimension, 2 * ceil(log2 d))`` pairs, worked out by hand.
 SWAP_QUBIT_TABLE = [(2, 2), (3, 4), (5, 6), (8, 6)]
+
+#: The two Fourier transform classes, which share one constructor.
+QFT_CLASSES: list[type[QuditMultiGate]] = [QuditQFTGate, QuditQFTdgGate]
+
+#: Readable ids for ``QFT_CLASSES``.
+QFT_IDS = [gate_cls.__name__ for gate_cls in QFT_CLASSES]
+
+parametrize_qft_classes = pytest.mark.parametrize(
+    "gate_cls",
+    QFT_CLASSES,
+    ids=QFT_IDS,
+)
 
 #: ``((num_qudits, dim), total qubit count)`` pairs for the QFT.
 QFT_QUBIT_TABLE = [
@@ -184,40 +196,50 @@ class TestSwapConstruction:
 
 
 class TestQftConstruction:
-    """Register layout and validation specific to :class:`QuditQFTGate`."""
+    """Register layout and validation of the two Fourier transforms."""
 
     @pytest.mark.parametrize(("num_qudits", "dim"), [(2, 3), (3, 4), (4, 2)])
-    def test_qft_acts_on_a_homogeneous_register(
+    @parametrize_qft_classes
+    def test_acts_on_a_homogeneous_register(
         self,
+        gate_cls: type[QuditMultiGate],
         num_qudits: int,
         dim: int,
     ) -> None:
         """The single ``dim`` is repeated ``num_qudits`` times."""
-        gate = QuditQFTGate(num_qudits, dim)
+        gate = gate_cls(num_qudits, dim)
         assert gate.dims == (dim,) * num_qudits
         assert gate.num_qudits == num_qudits
 
     @pytest.mark.parametrize(("config", "expected"), QFT_QUBIT_TABLE)
+    @parametrize_qft_classes
     def test_num_qubits_follows_the_register(
         self,
+        gate_cls: type[QuditMultiGate],
         config: tuple[int, int],
         expected: int,
     ) -> None:
         """The gate is ``n`` encoded qudits wide."""
         num_qudits, dim = config
-        assert QuditQFTGate(num_qudits, dim).num_qubits == expected
+        assert gate_cls(num_qudits, dim).num_qubits == expected
 
-    def test_numpy_num_qudits_is_accepted(self) -> None:
+    @parametrize_qft_classes
+    def test_numpy_num_qudits_is_accepted(
+        self,
+        gate_cls: type[QuditMultiGate],
+    ) -> None:
         """A NumPy integer is a valid qudit count."""
-        assert QuditQFTGate(np.int64(3), 2).num_qudits == 3
+        assert gate_cls(np.int64(3), 2).num_qudits == 3
 
     @pytest.mark.parametrize(
         "num_qudits",
         [2.0, "2", None, True],
         ids=["float", "str", "none", "bool"],
     )
+    @parametrize_qft_classes
     def test_non_integer_num_qudits_is_rejected(
         self,
+        gate_cls: type[QuditMultiGate],
         num_qudits: Any,
     ) -> None:
         """The qudit count must be integer-like."""
@@ -225,37 +247,59 @@ class TestQftConstruction:
             QuditCircuitError,
             match="num_qudits must be an integer",
         ):
-            QuditQFTGate(num_qudits, 3)
+            gate_cls(num_qudits, 3)
 
-    def test_a_single_qudit_is_rejected(self) -> None:
+    @parametrize_qft_classes
+    def test_a_single_qudit_is_rejected(
+        self,
+        gate_cls: type[QuditMultiGate],
+    ) -> None:
         """The multi-qudit base class needs at least two qudits."""
         with pytest.raises(QuditCircuitError, match="at least 2 qudits"):
-            QuditQFTGate(1, 3)
+            gate_cls(1, 3)
 
     @pytest.mark.parametrize("num_qudits", [0, -1])
-    def test_an_empty_register_is_rejected(self, num_qudits: int) -> None:
+    @parametrize_qft_classes
+    def test_an_empty_register_is_rejected(
+        self,
+        gate_cls: type[QuditMultiGate],
+        num_qudits: int,
+    ) -> None:
         """Zero or negative qudit counts produce empty ``dims``."""
         with pytest.raises(QuditCircuitError, match="dims must not be empty"):
-            QuditQFTGate(num_qudits, 3)
+            gate_cls(num_qudits, 3)
 
-    def test_too_many_qudits_are_rejected(self) -> None:
+    @parametrize_qft_classes
+    def test_too_many_qudits_are_rejected(
+        self,
+        gate_cls: type[QuditMultiGate],
+    ) -> None:
         """The register may hold at most ``MAX_QUDITS`` qudits."""
         with pytest.raises(QuditCircuitError, match="at most 8"):
-            QuditQFTGate(9, 2)
+            gate_cls(9, 2)
 
     @pytest.mark.parametrize("dim", [1, 17])
-    def test_out_of_range_dimensions_are_rejected(self, dim: int) -> None:
+    @parametrize_qft_classes
+    def test_out_of_range_dimensions_are_rejected(
+        self,
+        gate_cls: type[QuditMultiGate],
+        dim: int,
+    ) -> None:
         """The dimension must lie in ``[2, 16]``."""
         with pytest.raises(
             QuditCircuitError,
             match=r"dim must be in \[2, 16\]",
         ):
-            QuditQFTGate(2, dim)
+            gate_cls(2, dim)
 
-    def test_non_integer_dimensions_are_rejected(self) -> None:
+    @parametrize_qft_classes
+    def test_non_integer_dimensions_are_rejected(
+        self,
+        gate_cls: type[QuditMultiGate],
+    ) -> None:
         """A float dimension is rejected."""
         with pytest.raises(QuditCircuitError, match="dim must be an integer"):
-            QuditQFTGate(2, 3.0)
+            gate_cls(2, 3.0)
 
 
 class TestDefinition:
