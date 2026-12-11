@@ -163,7 +163,7 @@ class TestControlledValidation:
             _DummyControlledGate(2, [dim])
 
     def test_non_integer_dims_are_rejected(self) -> None:
-        """Non-integer dimensions raise ``TypeError``."""
+        """Non-integer dimensions are rejected."""
         with pytest.raises(QuditCircuitError, match="dim must be an integer"):
             _DummyControlledGate(3.0, [2])
 

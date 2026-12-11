@@ -229,7 +229,7 @@ class TestMultiDimsValidation:
         ids=["float-element", "float-first"],
     )
     def test_non_integer_elements_are_rejected(self, dims: list[Any]) -> None:
-        """Non-integer dimensions raise ``TypeError``."""
+        """Non-integer dimensions are rejected."""
         with pytest.raises(QuditCircuitError, match="dim must be an integer"):
             _DummyMultiGate(dims)
 

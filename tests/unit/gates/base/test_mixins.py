@@ -313,7 +313,7 @@ class TestPhaseMixinValidation:
         [True, False, "0.5", None, 1j, [0.5]],
         ids=["true", "false", "str", "none", "complex", "list"],
     )
-    def test_non_real_angles_raise_type_error(self, theta: Any) -> None:
+    def test_non_real_angles_are_rejected(self, theta: Any) -> None:
         """Booleans and non-numbers are not angles."""
         with pytest.raises(QuditCircuitError, match="theta must be a float"):
             QuditPhaseGateMixin._validate_theta(theta)
@@ -323,7 +323,7 @@ class TestPhaseMixinValidation:
         [float("nan"), float("inf"), float("-inf"), np.float64("nan")],
         ids=["nan", "inf", "-inf", "numpy-nan"],
     )
-    def test_non_finite_angles_raise_value_error(self, theta: Any) -> None:
+    def test_non_finite_angles_are_rejected(self, theta: Any) -> None:
         """``nan`` and the infinities are rejected."""
         with pytest.raises(QuditCircuitError, match="theta must be finite"):
             QuditPhaseGateMixin._validate_theta(theta)

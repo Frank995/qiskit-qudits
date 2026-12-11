@@ -402,12 +402,17 @@ class QuditStatePreparation(QuditDirective):
             # `embed_state` performs all validation;
             # keep the logical vector.
             _ = embed_state(dims, vector)
+        # Own a read-only copy: `validate_vector` may return a view of
+        # the caller's array, and a later mutation of it would
+        # otherwise change every replay of this directive.
+        vector = vector.copy()
+        vector.flags.writeable = False
         self._amplitudes = vector
         super().__init__("initialize", dims, params=[vector])
 
     @property
     def amplitudes(self) -> np.typing.NDArray[np.complex128]:
-        """The logical qudit state-vector."""
+        """The logical qudit state-vector (read-only)."""
         return self._amplitudes
 
     def apply(

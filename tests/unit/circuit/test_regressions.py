@@ -11,7 +11,13 @@ Each class pins one bug found while reviewing ``v1.0.0rc1``:
   unknown leakage policies) or wrongly rejected (NumPy arrays);
 * integers too large for a float escaping as ``OverflowError``;
 * validation errors escaping as plain ``ValueError``/``TypeError``
-  instead of the library's Qiskit-style exceptions.
+  instead of the library's Qiskit-style exceptions;
+* state preparations aliasing the caller's amplitude array;
+* ``compose`` stacking two operands onto one repeated target;
+* rebuilt circuits dropping empty registers;
+* equality ignoring how the clbits are split into cldigits;
+* multi-qudit gates too large to ever synthesise being accepted,
+  then failing at transpile time with a raw NumPy error.
 """
 
 from __future__ import annotations
@@ -30,12 +36,26 @@ from qiskit_qudits.circuit import (
     QuditQuantumCircuit,
     QuditRegister,
 )
-from qiskit_qudits.circuit.directives import QuditMeasure, QuditReset
+from qiskit_qudits.circuit.directives import (
+    QuditMeasure,
+    QuditReset,
+    QuditStatePreparation,
+)
 from qiskit_qudits.circuit.exceptions import QuditCircuitError
 from qiskit_qudits.exceptions import QuditError
-from qiskit_qudits.gates import QuditQFTdgGate, QuditQFTGate, QuditXGate
-from qiskit_qudits.gates.base.mixins import QuditGateMixin
-from qiskit_qudits.utils.consts import MAX_QUDIT_DIM
+from qiskit_qudits.gates import (
+    QuditQFTdgGate,
+    QuditQFTGate,
+    QuditSUMPGate,
+    QuditSUMXGate,
+    QuditSWAPGate,
+    QuditXGate,
+)
+from qiskit_qudits.gates.base.mixins import (
+    QuditGateMixin,
+    QuditMultiGateMixin,
+)
+from qiskit_qudits.utils.consts import MAX_QUDIT_DIM, MAX_SYNTHESIS_QUBITS
 from qiskit_qudits.utils.encoding import decode_bitstring, decode_counts
 
 if TYPE_CHECKING:
@@ -469,6 +489,85 @@ class TestDimensionLimit:
         assert QuditGateMixin.MAX_DIM == MAX_QUDIT_DIM == 16
 
 
+class TestSynthesisSizeLimit:
+    """Gates synthesised from a dense unitary are capped in width.
+
+    ``QuditSUMXGate(15, [15] * 7)`` (32 qubits) used to construct fine
+    and only fail at transpile time, with a NumPy ``ValueError``
+    about a 2^64-entry matrix.
+    """
+
+    @pytest.mark.parametrize(
+        "factory",
+        [
+            lambda: QuditSUMXGate(3, [3] * 5),
+            lambda: QuditSUMPGate(3, [4] * 5, 0.7),
+            lambda: QuditSUMXGate(15, [15] * 7),
+            lambda: QuditQFTGate(6, 3),
+            lambda: QuditQFTdgGate(8, 15),
+        ],
+        ids=[
+            "sumx-12-qubits",
+            "sump-one-non-pow2-dim",
+            "sumx-32-qubits",
+            "qft",
+            "qftdg",
+        ],
+    )
+    def test_oversized_non_power_of_two_gates_are_rejected(
+        self,
+        factory: Callable[[], object],
+    ) -> None:
+        """The error is raised at construction, as a library error."""
+        with pytest.raises(QuditCircuitError, match="limited to 10 qubits"):
+            factory()
+
+    @pytest.mark.parametrize(
+        "factory",
+        [
+            lambda: QuditSUMXGate(3, [3] * 4),
+            lambda: QuditSUMXGate(3, [4] * 4),
+            lambda: QuditSWAPGate(15),
+        ],
+        ids=["sumx-10-qubits", "mixed-10-qubits", "swap-8-qubits"],
+    )
+    def test_gates_up_to_the_limit_are_accepted(
+        self,
+        factory: Callable[[], object],
+    ) -> None:
+        """Exactly ``MAX_SYNTHESIS_QUBITS`` qubits is still allowed."""
+        factory()
+
+    @pytest.mark.parametrize(
+        "factory",
+        [
+            lambda: QuditSUMXGate(16, [16] * 7),
+            lambda: QuditQFTGate(8, 16),
+        ],
+        ids=["sumx", "qft"],
+    )
+    def test_power_of_two_gates_are_not_limited(
+        self,
+        factory: Callable[[], QuditMultiGateMixin],
+    ) -> None:
+        """Structured cascades scale, so 32 qubits is fine."""
+        assert factory().num_qubits == 32
+
+    def test_circuit_helpers_reject_without_side_effects(self) -> None:
+        """A rejected gate leaves the circuit untouched."""
+        circuit = QuditQuantumCircuit(6, dim=3)
+        before = snapshot(circuit)
+
+        with pytest.raises(QuditCircuitError, match="limited to 10 qubits"):
+            circuit.sumx([0, 1, 2, 3, 4], 5)
+        assert snapshot(circuit) == before
+
+    def test_the_limit_is_defined_once(self) -> None:
+        """Gates read the bound from :mod:`qiskit_qudits.utils.consts`."""
+        assert QuditMultiGateMixin.MAX_SYNTHESIS_QUBITS == MAX_SYNTHESIS_QUBITS
+        assert MAX_SYNTHESIS_QUBITS == 10
+
+
 class TestExceptionHierarchy:
     """User-input errors follow Qiskit's ``CircuitError`` convention."""
 
@@ -519,3 +618,143 @@ class TestExceptionHierarchy:
         assert isinstance(info.value.__cause__, (TypeError, ValueError)) or (
             info.value.__cause__ is None
         )
+
+
+class TestStatePreparationOwnsItsVector:
+    """A state preparation must not alias the caller's array."""
+
+    def test_mutating_the_callers_array_leaves_the_circuit_alone(
+        self,
+    ) -> None:
+        """Replays used to pick up the mutation, or fail to normalise."""
+        amplitudes = np.array([1, 0, 0], dtype=np.complex128)
+        circuit = QuditQuantumCircuit(1, dim=3)
+        circuit.initialize(amplitudes)
+        reference = circuit.copy()
+
+        amplitudes[:] = [5, 5, 5]
+
+        assert circuit.copy() == reference
+        operation = circuit.data[0].operation
+        assert isinstance(operation, QuditStatePreparation)
+        np.testing.assert_array_equal(operation.amplitudes, [1, 0, 0])
+
+    def test_a_directive_built_directly_owns_its_vector(self) -> None:
+        """The directive copies its input and exposes it read-only."""
+        amplitudes = np.array([0, 1, 0], dtype=np.complex128)
+        operation = QuditStatePreparation([3], amplitudes)
+
+        amplitudes[:] = [0, 0, 1]
+
+        np.testing.assert_array_equal(operation.amplitudes, [0, 1, 0])
+        with pytest.raises(ValueError, match="read-only"):
+            operation.amplitudes[0] = 1
+
+
+class TestComposeRepeatedTargets:
+    """``compose`` must reject a target named twice, like Qiskit."""
+
+    def test_a_repeated_qudit_target_is_rejected(self) -> None:
+        """Both operations used to land on qudit 0."""
+        circuit = QuditQuantumCircuit(2, dim=3)
+        other = QuditQuantumCircuit(2, dim=3)
+        other.x(0)
+        other.z(1)
+        before = snapshot(circuit)
+
+        with pytest.raises(QuditCircuitError, match="duplicate qudit"):
+            circuit.compose(other, qudits=[0, 0], inplace=True)
+        assert snapshot(circuit) == before
+
+    def test_a_repeated_cldigit_target_is_rejected(self) -> None:
+        """Both measurements used to land on cldigit 1."""
+        circuit = QuditQuantumCircuit(2, 2, dim=3)
+        other = QuditQuantumCircuit(2, 2, dim=3)
+        other.measure([0, 1], [0, 1])
+
+        with pytest.raises(QuditCircuitError, match="duplicate cldigit"):
+            circuit.compose(other, cldigits=[1, 1])
+
+
+class TestEmptyRegisters:
+    """Rebuilt circuits must keep empty registers."""
+
+    @staticmethod
+    def build() -> QuditQuantumCircuit:
+        """Return a circuit with an empty register on each side."""
+        return QuditQuantumCircuit(
+            QuditRegister(0, 3, "empty"),
+            QuditRegister(1, 3, "full"),
+            ClDigitRegister(0, 3, "cempty"),
+            ClDigitRegister(1, 3, "cfull"),
+        )
+
+    @pytest.mark.parametrize(
+        "rebuild",
+        [
+            lambda circuit: circuit.copy_empty_like(),
+            lambda circuit: circuit.copy(),
+            lambda circuit: circuit.inverse(),
+            lambda circuit: circuit.compose(
+                QuditQuantumCircuit(1, dim=3),
+                front=True,
+            ),
+        ],
+        ids=["copy_empty_like", "copy", "inverse", "compose-front"],
+    )
+    def test_rebuilding_keeps_empty_registers(
+        self,
+        rebuild: Callable[[QuditQuantumCircuit], QuditQuantumCircuit],
+    ) -> None:
+        """Empty registers used to be dropped by every rebuild."""
+        rebuilt = rebuild(self.build())
+
+        assert {register.name for register in rebuilt.qdregs} == {
+            "empty",
+            "full",
+        }
+        assert {register.name for register in rebuilt.cbregs} == {
+            "cempty",
+            "cfull",
+        }
+
+    def test_a_copy_equals_its_original(self) -> None:
+        """Dropping the empty registers used to break equality."""
+        circuit = self.build()
+        assert circuit.copy() == circuit
+
+    def test_the_ideal_view_keeps_empty_registers(self) -> None:
+        """The ideal view names its registers after the circuit's."""
+        ideal = self.build().to_ideal_circuit()
+
+        assert {(reg.name, reg.size) for reg in ideal.qregs} == {
+            ("empty", 0),
+            ("full", 1),
+        }
+        assert {(reg.name, reg.size) for reg in ideal.cregs} == {
+            ("cempty", 0),
+            ("cfull", 1),
+        }
+
+
+class TestEqualityComparesCldigits:
+    """Equal clbits split into different cldigits are not equal."""
+
+    @pytest.mark.parametrize(
+        "cldigits",
+        [ClDigitRegister(1, 3, "c"), ClDigitRegister(2, 2, "c")],
+        ids=["one-qutrit-cldigit", "two-qubit-cldigits"],
+    )
+    def test_a_different_cldigit_layout_is_not_equal(
+        self,
+        cldigits: ClDigitRegister,
+    ) -> None:
+        """Both used to compare equal to one ququart cldigit."""
+        reference = QuditQuantumCircuit(
+            QuditRegister(1, 4, "q"),
+            ClDigitRegister(1, 4, "c"),
+        )
+        other = QuditQuantumCircuit(QuditRegister(1, 4, "q"), cldigits)
+
+        assert reference.num_clbits == other.num_clbits
+        assert reference != other

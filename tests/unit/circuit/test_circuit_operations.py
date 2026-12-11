@@ -262,8 +262,6 @@ class TestPhaseGateHelper:
         """A non-finite angle never reaches the circuit."""
         circuit = QuditQuantumCircuit(1, dim=3)
 
-        # NOTE: the angle is validated by the gate, so this is a plain
-        # `ValueError` rather than a `QuditCircuitError`.
         with pytest.raises(QuditCircuitError, match="must be finite"):
             circuit.p(theta, 0)
 
@@ -469,8 +467,6 @@ class TestSumpHelper:
         """A non-finite angle never reaches the circuit."""
         circuit = QuditQuantumCircuit(2, dim=3)
 
-        # NOTE: the angle is validated by the gate, so this is a plain
-        # `ValueError` rather than a `QuditCircuitError`.
         with pytest.raises(QuditCircuitError, match="must be finite"):
             circuit.sump(theta, 0, 1)
 
@@ -915,28 +911,22 @@ class TestInitializeLevels:
         """A level must fit into the qudit's dimension."""
         circuit = QuditQuantumCircuit(1, dim=3)
 
-        # NOTE: the docstring advertises `QuditCircuitError`, but the
-        # check lives in `validate_basis_states`, which raises the
-        # stdlib `ValueError`.
         with pytest.raises(QuditCircuitError, match=r"must be in \[0, 2\]"):
             circuit.initialize_levels(5)
 
         assert len(circuit.data) == 0
 
-    def test_a_wrong_length_sequence_raises_value_error(self) -> None:
+    def test_a_wrong_length_sequence_is_rejected(self) -> None:
         """One level per target is required."""
         circuit = QuditQuantumCircuit(3, dim=3)
 
-        # NOTE: same as above - `validate_basis_states` raises a plain
-        # `ValueError`, not the documented `QuditCircuitError`.
         with pytest.raises(QuditCircuitError, match=r"2 state.* for 3 qudit"):
             circuit.initialize_levels([0, 1])
 
-    def test_a_wrong_token_count_raises_value_error(self) -> None:
+    def test_a_wrong_token_count_is_rejected(self) -> None:
         """Concatenated digits are ambiguous and rejected."""
         circuit = QuditQuantumCircuit(3, dim=3)
 
-        # NOTE: `parse_level_tokens` also raises a plain `ValueError`.
         with pytest.raises(QuditCircuitError, match="expected 3 whitespace"):
             circuit.initialize_levels("012")
 

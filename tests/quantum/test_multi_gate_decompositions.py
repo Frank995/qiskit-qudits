@@ -101,13 +101,12 @@ def test_qft_definition_reproduces_the_gate_matrix(
     num_qudits: int,
     dim: int,
 ) -> None:
-    """Check the H/SUMP/SWAP cascade realises the QFT matrix."""
-    # NOTE: the structured branch composes the library's H, which is
-    # the *inverse* DFT (``H|k> ~ w^{-jk}``, see ``test_gate_algebra``),
-    # with positive SUMP angles. A failure here for d in {4, 8, 16}
-    # means the cascade produces conjugated cross-qudit phases and
-    # disagrees with ``_build_unitary``; for d = 2 the two conventions
-    # coincide, which is why qubit-only registers pass.
+    """Check the Hdg/SUMP/SWAP cascade realises the QFT matrix."""
+    # NOTE: the structured branch must use Hdg, the forward Fourier
+    # transform (``Hdg|k> ~ w^{+jk}``, see ``test_gate_algebra``), to
+    # match the positive SUMP angles. Using H instead conjugates the
+    # single-qudit phases; for d = 2 the two coincide, so only
+    # d in {4, 8, 16} would catch that mistake.
     gate = QuditQFTGate(num_qudits, dim)
 
     assert_allclose(

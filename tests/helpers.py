@@ -86,6 +86,7 @@ def assert_unitary(
     assert np.allclose(
         matrix @ matrix.conj().T,
         identity,
+        rtol=0,
         atol=atol,
     ), "matrix is not unitary"
 
@@ -98,7 +99,7 @@ def assert_allclose(
     message: str = "",
 ) -> None:
     """Assert two arrays agree, with a readable failure message."""
-    assert np.allclose(actual, expected, atol=atol), (
+    assert np.allclose(actual, expected, rtol=0, atol=atol), (
         f"{message}\nactual:\n{np.round(actual, 6)}\n"
         f"expected:\n{np.round(expected, 6)}"
     )

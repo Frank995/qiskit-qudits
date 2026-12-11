@@ -200,13 +200,13 @@ class TestDimValidation:
             "numpy-float",
         ],
     )
-    def test_non_integer_dim_raises_type_error(self, dim: Any) -> None:
-        """Anything that is not integer-like is a ``TypeError``."""
+    def test_non_integer_dims_are_rejected(self, dim: Any) -> None:
+        """Anything that is not integer-like is rejected."""
         with pytest.raises(QuditCircuitError, match="dim must be an integer"):
             _DummyQuditGate(dim)
 
     @pytest.mark.parametrize("dim", [-5, 0, 1, 17, 100])
-    def test_out_of_range_dim_raises_value_error(self, dim: int) -> None:
+    def test_out_of_range_dims_are_rejected(self, dim: int) -> None:
         """``d`` must lie in ``[MIN_DIM, MAX_DIM]``."""
         with pytest.raises(
             QuditCircuitError,

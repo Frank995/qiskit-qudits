@@ -2342,6 +2342,14 @@ class QuditQuantumCircuit:
                 ideal.add_register(qreg)
                 for index, member in enumerate(qdreg):
                     qubit_of[member] = qreg[index]
+        # Empty registers own no qudit, so the loop never met them.
+        ideal.add_register(
+            *(
+                QuantumRegister(0, qdreg.name)
+                for qdreg in self._qdregs
+                if qdreg.size == 0
+            ),
+        )
 
         clbit_of: dict[ClDigit, Clbit] = {}
         seen_cbregs: set[int] = set()
@@ -2357,6 +2365,13 @@ class QuditQuantumCircuit:
                 ideal.add_register(creg)
                 for index, cldigit_member in enumerate(cbreg):
                     clbit_of[cldigit_member] = creg[index]
+        ideal.add_register(
+            *(
+                ClassicalRegister(0, cbreg.name)
+                for cbreg in self._cbregs
+                if cbreg.size == 0
+            ),
+        )
 
         for instruction in self._data:
             qargs = [qubit_of[qudit] for qudit in instruction.qudits]
@@ -2530,7 +2545,11 @@ class QuditQuantumCircuit:
         """Compare dimensions and the encoded circuits."""
         if not isinstance(other, QuditQuantumCircuit):
             return NotImplemented
-        return self.dims == other.dims and self._circuit == other._circuit
+        return (
+            self.dims == other.dims
+            and self.cldigit_dims == other.cldigit_dims
+            and self._circuit == other._circuit
+        )
 
     # Mutable, exactly like `QuantumCircuit`, hence unhashable.
     __hash__ = None  # type: ignore[assignment]
@@ -2564,6 +2583,8 @@ class QuditQuantumCircuit:
             elif id(qdreg) not in added:
                 added.add(id(qdreg))
                 out.add_register(qdreg)
+        # Empty registers own no qudit, so the loop never met them.
+        out.add_register(*(qdreg for qdreg in self._qdregs if qdreg.size == 0))
 
         added.clear()
         for cldigit in self._cldigits:
@@ -2573,6 +2594,7 @@ class QuditQuantumCircuit:
             elif id(cbreg) not in added:
                 added.add(id(cbreg))
                 out.add_register(cbreg)
+        out.add_register(*(cbreg for cbreg in self._cbregs if cbreg.size == 0))
 
         out.global_phase = self.global_phase
         out.metadata = dict(self.metadata)
@@ -2646,7 +2668,8 @@ class QuditQuantumCircuit:
             circuit.
 
         Raises:
-            QuditCircuitError: On a width or dimension mismatch.
+            QuditCircuitError: On a width or dimension mismatch, or if
+                ``qudits``/``cldigits`` repeat a target.
         """
         mapped_qudits = (
             self._qudits[: other.num_qudits]
@@ -2668,6 +2691,8 @@ class QuditQuantumCircuit:
                 f"cannot compose a circuit with {other.num_cldigits} "
                 f"cldigit(s) onto {len(mapped_cldigits)} target(s).",
             )
+        self._check_duplicates(mapped_qudits, "qudit")
+        self._check_duplicates(mapped_cldigits, "cldigit")
         for source, target in zip(other.qudits, mapped_qudits, strict=True):
             if source.dim != target.dim:
                 raise QuditCircuitError(

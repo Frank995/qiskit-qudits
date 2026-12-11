@@ -378,7 +378,7 @@ class TestValidation:
         self,
         gate_cls: type[QuditControlledGate],
     ) -> None:
-        """A float target dimension is a ``TypeError``."""
+        """A float target dimension is rejected."""
         with pytest.raises(QuditCircuitError, match="dim must be an integer"):
             make_gate(gate_cls, 3.0, (2,))
 
@@ -387,7 +387,7 @@ class TestValidation:
         self,
         gate_cls: type[QuditControlledGate],
     ) -> None:
-        """A float control dimension is a ``TypeError``."""
+        """A float control dimension is rejected."""
         with pytest.raises(QuditCircuitError, match="dim must be an integer"):
             make_gate(gate_cls, 3, (2.5,))
 
